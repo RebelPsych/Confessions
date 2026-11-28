@@ -1,25 +1,33 @@
+import { GAME_CONFIG } from '../../core/constants';
 import { GameEntity } from '../../core/Entity';
 import { EventBus } from '../../core/EventBus';
 import { EntityKind } from '../../core/types';
 import { EnemySpawnRequest } from '../enemies/EnemyTypes';
 import { Camera25D } from '../rendering/Camera25D';
 import { LevelRegistry } from './LevelRegistry';
-import { EncounterZoneDefinition, LevelDefinition, MidWaveAmbushDefinition } from './LevelTypes';
+import {
+  EncounterZoneDefinition,
+  LevelDefinition,
+  MidWaveAmbushDefinition,
+  StagePortalDefinition,
+} from './LevelTypes';
 
 export interface LevelUpdateCallbacks {
   spawnEnemies: (requests: EnemySpawnRequest[]) => void;
   onAmbushTriggered?: (ambush: MidWaveAmbushDefinition) => void;
+  onZoneCleared?: (zone: EncounterZoneDefinition, level: LevelDefinition) => void;
 }
 
 /**
- * Manages active stage loading, 2.5D walkable floor & world bounds clamping,
- * encounter zone triggers, camera lock/unlock orchestration, and wave progression.
+ * Manages active stage loading, 2.5D walkable floor & downhill slope clamping,
+ * enterable sub-area portals (such as the torn fence break into the Basketball
+ * Court mini-game), encounter zone triggers, and 2D camera lock/unlock orchestration.
  */
 export class LevelSystem {
   readonly registry: LevelRegistry;
   private bus: EventBus;
   private activeLevel: LevelDefinition;
-  private completedZones = new Set<string>();
+  private completedZonesByLevel = new Map<string, Set<string>>();
   private activeZone: EncounterZoneDefinition | null = null;
   private activeWaveIndex = 0;
   private zoneDefeatCount = 0;
@@ -33,6 +41,15 @@ export class LevelSystem {
     this.activeLevel = this.registry.getDefaultLevel();
   }
 
+  private getCompletedZonesFor(levelId: string): Set<string> {
+    let set = this.completedZonesByLevel.get(levelId);
+    if (!set) {
+      set = new Set<string>();
+      this.completedZonesByLevel.set(levelId, set);
+    }
+    return set;
+  }
+
   getActiveLevel(): LevelDefinition {
     return this.activeLevel;
   }
@@ -42,27 +59,38 @@ export class LevelSystem {
   }
 
   getCompletedZoneCount(): number {
-    return this.completedZones.size;
+    return this.getCompletedZonesFor(this.activeLevel.id).size;
+  }
+
+  isLevelCompleted(levelId: string): boolean {
+    const level = this.registry.getLevel(levelId);
+    if (!level) return false;
+    return this.getCompletedZonesFor(levelId).size >= level.encounterZones.length;
   }
 
   isStageCleared(): boolean {
     return this.stageCleared;
   }
 
+  /**
+   * Fresh stage load (resets all completed zone progress across main alley & mini-games).
+   */
   loadLevel(levelId: string, camera: Camera25D): LevelDefinition {
     const level = this.registry.getLevel(levelId) ?? this.registry.getDefaultLevel();
     this.activeLevel = level;
-    this.completedZones.clear();
+    this.completedZonesByLevel.clear();
     this.activeZone = null;
     this.activeWaveIndex = 0;
     this.zoneDefeatCount = 0;
     this.zoneAmbushTriggered = false;
-    this.currentZoneLabel = 'Outside Confessions';
+    this.currentZoneLabel =
+      level.id === 'confessions_alley' ? 'Outside Confessions' : level.title;
     this.stageCleared = false;
 
-    camera.setWorldBounds(0, level.worldWidth);
+    const worldHeight = level.worldHeight ?? GAME_CONFIG.LOGICAL_HEIGHT;
+    camera.setWorldBounds(0, level.worldWidth, 0, worldHeight);
     camera.unlock();
-    camera.snapTo(level.playerSpawn.x);
+    camera.snapTo(level.playerSpawn.x, this.getDesiredCameraYAt(level.playerSpawn.x));
 
     this.bus.emit('level:loaded', {
       stageId: level.id,
@@ -70,6 +98,85 @@ export class LevelSystem {
     });
 
     return level;
+  }
+
+  /**
+   * Switches between connected areas (e.g. main alley <-> Basketball Court mini-game)
+   * while preserving cleared encounter progress in both areas.
+   */
+  switchLevelPreserveProgress(
+    levelId: string,
+    camera: Camera25D,
+    spawnX: number
+  ): LevelDefinition {
+    const level = this.registry.getLevel(levelId) ?? this.registry.getDefaultLevel();
+    this.activeLevel = level;
+    this.activeZone = null;
+    this.activeWaveIndex = 0;
+    this.zoneDefeatCount = 0;
+    this.zoneAmbushTriggered = false;
+    this.currentZoneLabel =
+      level.id === 'basketball_court_minigame'
+        ? 'Street Court · Mini-Game'
+        : spawnX >= 4096
+          ? 'Back Alley · Fenced Descent'
+          : 'Outside Confessions';
+
+    const worldHeight = level.worldHeight ?? GAME_CONFIG.LOGICAL_HEIGHT;
+    camera.setWorldBounds(0, level.worldWidth, 0, worldHeight);
+    camera.unlock();
+    camera.snapTo(spawnX, this.getDesiredCameraYAt(spawnX));
+
+    this.bus.emit('level:loaded', {
+      stageId: level.id,
+      title: level.title,
+    });
+
+    return level;
+  }
+
+  /**
+   * Computes the target vertical camera offset for downhill sections so the walkable
+   * alley floor stays framed cleanly in the lower third of the 1280x720 viewport.
+   */
+  getDesiredCameraYAt(x: number): number {
+    const level = this.activeLevel;
+    const maxCamY = Math.max(
+      0,
+      (level.worldHeight ?? GAME_CONFIG.LOGICAL_HEIGHT) - GAME_CONFIG.LOGICAL_HEIGHT
+    );
+    if (maxCamY <= 0) return 0;
+
+    const bounds = this.getFloorBoundsAt(x);
+    return Math.max(0, Math.min(maxCamY, bounds.zMax - level.floorZMax));
+  }
+
+  /**
+   * Checks whether the player has stepped into an active enterable stage portal
+   * (such as the torn break in the chain-link fence or the court exit back to the alley).
+   */
+  findTriggeredPortal(player: GameEntity, camera: Camera25D): StagePortalDefinition | null {
+    const portals = this.activeLevel.portals;
+    if (!portals || portals.length === 0 || player.combat.isDead) return null;
+
+    const locked = camera.isLocked() || this.activeZone !== null;
+    const px = player.position.x;
+    const pz = player.position.z;
+
+    for (let i = 0; i < portals.length; i++) {
+      const portal = portals[i];
+      if (portal.requireUnlocked && locked) continue;
+      if (
+        px >= portal.minX &&
+        px <= portal.maxX &&
+        pz >= portal.minZ &&
+        pz <= portal.maxZ
+      ) {
+        return portal;
+      }
+    }
+
+    return null;
   }
 
   /**
@@ -251,12 +358,13 @@ export class LevelSystem {
     if (!player || this.stageCleared) return;
 
     const level = this.activeLevel;
+    const completedZones = this.getCompletedZonesFor(level.id);
 
     // Check encounter zone activation when no encounter is currently locked
     if (!this.activeZone) {
       for (let i = 0; i < level.encounterZones.length; i++) {
         const zone = level.encounterZones[i];
-        if (this.completedZones.has(zone.id)) continue;
+        if (completedZones.has(zone.id)) continue;
 
         if (player.position.x >= zone.triggerX) {
           this.currentZoneLabel = zone.label;
@@ -270,7 +378,7 @@ export class LevelSystem {
             this.activeWaveIndex = 0;
             this.zoneDefeatCount = 0;
             this.zoneAmbushTriggered = false;
-            camera.lock(zone.cameraLockMinX, zone.cameraLockMaxX);
+            camera.lock(zone.cameraLockMinX, zone.cameraLockMaxX, zone.cameraLockY);
             this.bus.emit('camera:locked', {
               zoneId: zone.id,
               minX: zone.cameraLockMinX,
@@ -278,8 +386,7 @@ export class LevelSystem {
             });
             callbacks.spawnEnemies(zone.waves[0]);
           } else {
-            // Empty zone in foundation stage marks progression without locking the player
-            this.completedZones.add(zone.id);
+            completedZones.add(zone.id);
           }
           break;
         }
@@ -303,20 +410,21 @@ export class LevelSystem {
         if (this.activeWaveIndex < this.activeZone.waves.length) {
           callbacks.spawnEnemies(this.activeZone.waves[this.activeWaveIndex]);
         } else {
-          const finishedZoneId = this.activeZone.id;
-          this.completedZones.add(finishedZoneId);
+          const finishedZone = this.activeZone;
+          completedZones.add(finishedZone.id);
           this.activeZone = null;
           camera.unlock();
-          this.bus.emit('camera:unlocked', { zoneId: finishedZoneId });
+          this.bus.emit('camera:unlocked', { zoneId: finishedZone.id });
+          callbacks.onZoneCleared?.(finishedZone, level);
         }
       }
     }
 
-    // Optional stage exit check once all zones are complete
+    // Optional stage exit check once all zones in the main stage are complete
     if (
       level.stageExitX !== undefined &&
       !this.activeZone &&
-      this.completedZones.size >= level.encounterZones.length &&
+      completedZones.size >= level.encounterZones.length &&
       player.position.x >= level.stageExitX
     ) {
       this.stageCleared = true;

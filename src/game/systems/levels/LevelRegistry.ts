@@ -1,17 +1,23 @@
 import { STAGE_ASSET_IDS } from '../../characters/stageAssets';
+import { FacingDirection } from '../../core/types';
 import { LevelDefinition } from './LevelTypes';
 
 /**
- * Extensible LevelRegistry holding stage configurations.
- * Stage 1 opens outside the neon-lit Confessions club (safe intro playfield where
- * the raccoon leaps out of the dumpster and leads Richard rightward), then scrolls
- * seamlessly into two gritty Back Alley fighting arenas.
+ * Extensible LevelRegistry holding stage configurations:
+ * 1. `confessions_alley`: Main continuous stage opening outside Confessions,
+ *    scrolling right across the Back Alley past the fenced Basketball Court
+ *    (with an enterable torn break in the chain-link fence), then descending
+ *    down and to the right into the neon-lit lower downtown street finale.
+ * 2. `basketball_court_minigame`: Standalone street basketball court mini-game
+ *    entered through the break in the chain-link fence, featuring full court
+ *    basketball mechanics, 4 court punks, and the Knife Punk ball-puncture ambush.
  */
 export class LevelRegistry {
   private levels = new Map<string, LevelDefinition>();
 
   constructor() {
     this.registerLevel(createConfessionsAlleyStage());
+    this.registerLevel(createBasketballCourtMiniGame());
   }
 
   registerLevel(level: LevelDefinition): void {
@@ -35,35 +41,40 @@ function createConfessionsAlleyStage(): LevelDefinition {
   return {
     id: 'confessions_alley',
     title: 'Confessions Alley',
-    subtitle: 'Outside Confessions, Back Alley & Street Court',
-    worldWidth: 5376,
-    /** Fallback Z bounds; exact back-wall contour is defined by floorProfile */
-    floorZMin: 506,
+    subtitle: 'Outside Confessions, Fenced Court & Lower Street Descent',
+    worldWidth: 6400,
+    worldHeight: 980,
+    /** Fallback Z bounds; exact back-wall & downhill contour is defined by floorProfile */
+    floorZMin: 458,
     floorZMax: 702,
     /**
-     * Pixel-calibrated walkable floor back-wall profile matching:
-     * - Confessions left wall & doorway steps -> open center alley courtyard -> right wall
-     * - 90-degree brick loading-dock building corner (x=1280..1610)
-     * - Continuous flat side-scrolling sidewalk & wet street (x=1610..4352)
-     * - Open chain-link midnight basketball court (x=4352..5376) with angled right fence
+     * Pixel-calibrated walkable floor profile matching:
+     * - Confessions doorway & courtyard (x=0..1280)
+     * - Loading dock, Overpass & Cross-Street flat back alley (x=1280..4280)
+     * - Chain-link fenced stretch with torn break opening upward into the court (x=4536..4714)
+     * - Down-and-right downhill slope into the lower neon downtown street (x=5120..6400)
      */
     floorProfile: [
-      { x: 0, zMin: 634 },
-      { x: 430, zMin: 626 },
-      { x: 545, zMin: 604 },
-      { x: 870, zMin: 604 },
-      { x: 940, zMin: 632 },
-      { x: 1280, zMin: 640 },
-      { x: 1610, zMin: 566 },
-      { x: 4350, zMin: 566 },
-      { x: 4358, zMin: 506 },
-      { x: 5158, zMin: 506 },
-      { x: 5376, zMin: 534 },
+      { x: 0, zMin: 634, zMax: 702 },
+      { x: 430, zMin: 626, zMax: 702 },
+      { x: 545, zMin: 604, zMax: 702 },
+      { x: 870, zMin: 604, zMax: 702 },
+      { x: 940, zMin: 632, zMax: 702 },
+      { x: 1280, zMin: 640, zMax: 702 },
+      { x: 1610, zMin: 566, zMax: 702 },
+      { x: 4280, zMin: 566, zMax: 702 },
+      { x: 4415, zMin: 540, zMax: 702 },
+      { x: 4532, zMin: 526, zMax: 702 },
+      { x: 4536, zMin: 458, zMax: 702 },
+      { x: 4714, zMin: 458, zMax: 702 },
+      { x: 4718, zMin: 528, zMax: 702 },
+      { x: 5120, zMin: 528, zMax: 720 },
+      { x: 5240, zMin: 576, zMax: 745 },
+      { x: 5450, zMin: 635, zMax: 842 },
+      { x: 5700, zMin: 748, zMax: 956 },
+      { x: 5950, zMin: 788, zMax: 964 },
+      { x: 6400, zMin: 812, zMax: 966 },
     ],
-    /**
-     * Solid 2.5D environmental colliders preventing actors from walking through
-     * walls, trash cans, doorway steps, dumpsters, barrels, pallets, overpass pier, or hoop pole.
-     */
     obstacles: [
       {
         id: 'obs_left_trashcan',
@@ -121,34 +132,22 @@ function createConfessionsAlleyStage(): LevelDefinition {
         minZ: 540,
         maxZ: 586,
       },
+    ],
+    portals: [
       {
-        id: 'obs_court_entry_wall_corner',
-        label: 'Alley Brick Corner',
-        minX: 4296,
-        maxX: 4356,
-        minZ: 492,
-        maxZ: 570,
-      },
-      {
-        id: 'obs_basketball_hoop_pole',
-        label: 'Basketball Hoop Pole',
-        minX: 5294,
-        maxX: 5346,
-        minZ: 496,
-        maxZ: 572,
+        id: 'portal_to_basketball_court',
+        label: 'COURT',
+        hintDirection: 'up',
+        minX: 4520,
+        maxX: 4730,
+        minZ: 452,
+        maxZ: 506,
+        targetLevelId: 'basketball_court_minigame',
+        targetSpawn: { x: 295, y: 0, z: 612 },
+        targetFacing: FacingDirection.Right,
+        requireUnlocked: true,
       },
     ],
-    basketballCourt: {
-      courtMinX: 4356,
-      courtMaxX: 5340,
-      courtMinZ: 508,
-      courtMaxZ: 700,
-      ballSpawn: { x: 4620, y: 0, z: 604 },
-      hoopRimX: 5181,
-      hoopRimScreenY: 212,
-      hoopLaneZ: 564,
-      hoopLaneTolerance: 34,
-    },
     playerSpawn: {
       x: 245,
       y: 0,
@@ -159,31 +158,49 @@ function createConfessionsAlleyStage(): LevelDefinition {
         id: 'panel_confessions_club',
         assetId: STAGE_ASSET_IDS.confessionsExterior,
         worldX: 0,
+        worldY: 0,
         width: 1280,
+        height: 720,
       },
       {
         id: 'panel_alley_loading_dock',
         assetId: STAGE_ASSET_IDS.alleyStretchOne,
         worldX: 1024,
+        worldY: 0,
         width: 1280,
+        height: 720,
       },
       {
         id: 'panel_alley_overpass',
         assetId: STAGE_ASSET_IDS.alleyStretchTwo,
         worldX: 2048,
+        worldY: 0,
         width: 1280,
+        height: 720,
       },
       {
         id: 'panel_alley_cross_street',
         assetId: STAGE_ASSET_IDS.alleyStretchThree,
         worldX: 3072,
+        worldY: 0,
         width: 1280,
+        height: 720,
       },
       {
-        id: 'panel_alley_basketball_court',
-        assetId: STAGE_ASSET_IDS.alleyBasketballCourt,
+        id: 'panel_alley_fence_descent',
+        assetId: STAGE_ASSET_IDS.alleyFenceDescent,
         worldX: 4096,
+        worldY: 0,
         width: 1280,
+        height: 980,
+      },
+      {
+        id: 'panel_alley_lower_street',
+        assetId: STAGE_ASSET_IDS.alleyLowerStreet,
+        worldX: 5120,
+        worldY: 0,
+        width: 1280,
+        height: 980,
       },
     ],
     parallaxLayers: [],
@@ -194,6 +211,7 @@ function createConfessionsAlleyStage(): LevelDefinition {
         triggerX: 1460,
         cameraLockMinX: 1240,
         cameraLockMaxX: 2520,
+        cameraLockY: 0,
         waves: [
           [
             { archetypeId: 'the_girl', x: 2340, z: 622, facing: -1 },
@@ -207,6 +225,7 @@ function createConfessionsAlleyStage(): LevelDefinition {
         triggerX: 2560,
         cameraLockMinX: 2220,
         cameraLockMaxX: 3500,
+        cameraLockY: 0,
         waves: [
           [
             { archetypeId: 'the_junkie', x: 3360, z: 618, facing: -1 },
@@ -221,6 +240,7 @@ function createConfessionsAlleyStage(): LevelDefinition {
         triggerX: 3560,
         cameraLockMinX: 3072,
         cameraLockMaxX: 4352,
+        cameraLockY: 0,
         waves: [
           [
             { archetypeId: 'the_girl', x: 4160, z: 614, facing: -1 },
@@ -230,27 +250,124 @@ function createConfessionsAlleyStage(): LevelDefinition {
         ],
       },
       {
-        id: 'zone_basketball_court',
-        label: 'Back Alley · Basketball Court',
-        triggerX: 4410,
-        cameraLockMinX: 4096,
-        cameraLockMaxX: 5376,
+        id: 'zone_lower_street',
+        label: 'Lower Alley · Neon Strip',
+        triggerX: 5520,
+        cameraLockMinX: 5120,
+        cameraLockMaxX: 6400,
+        cameraLockY: 260,
         waves: [
           [
-            { archetypeId: 'the_girl', x: 4960, z: 548, facing: -1 },
-            { archetypeId: 'the_junkie', x: 5120, z: 618, facing: -1 },
-            { archetypeId: 'the_girl', x: 5040, z: 674, facing: -1 },
-            { archetypeId: 'the_junkie', x: 5210, z: 566, facing: -1 },
+            { archetypeId: 'the_girl', x: 6220, z: 845, facing: -1 },
+            { archetypeId: 'the_junkie', x: 6290, z: 910, facing: -1 },
+            { archetypeId: 'knife_punk', x: 5260, z: 745, facing: 1 },
+          ],
+        ],
+      },
+    ],
+    stageExitX: 6260,
+  };
+}
+
+function createBasketballCourtMiniGame(): LevelDefinition {
+  return {
+    id: 'basketball_court_minigame',
+    title: 'Street Court Mini-Game',
+    subtitle: 'Midnight Basketball Court · Shoot Hoops & Defend the Paint',
+    worldWidth: 1280,
+    worldHeight: 720,
+    floorZMin: 506,
+    floorZMax: 702,
+    floorProfile: [
+      { x: 0, zMin: 566, zMax: 702 },
+      { x: 254, zMin: 566, zMax: 702 },
+      { x: 262, zMin: 506, zMax: 702 },
+      { x: 1062, zMin: 506, zMax: 702 },
+      { x: 1280, zMin: 534, zMax: 702 },
+    ],
+    obstacles: [
+      {
+        id: 'obs_court_entry_wall_corner',
+        label: 'Alley Brick Corner',
+        minX: 200,
+        maxX: 260,
+        minZ: 492,
+        maxZ: 570,
+      },
+      {
+        id: 'obs_basketball_hoop_pole',
+        label: 'Basketball Hoop Pole',
+        minX: 1198,
+        maxX: 1250,
+        minZ: 496,
+        maxZ: 572,
+      },
+    ],
+    basketballCourt: {
+      courtMinX: 260,
+      courtMaxX: 1244,
+      courtMinZ: 508,
+      courtMaxZ: 700,
+      ballSpawn: { x: 524, y: 0, z: 604 },
+      hoopRimX: 1085,
+      hoopRimScreenY: 212,
+      hoopLaneZ: 564,
+      hoopLaneTolerance: 34,
+    },
+    portals: [
+      {
+        id: 'portal_back_to_alley',
+        label: 'ALLEY',
+        hintDirection: 'left',
+        minX: 0,
+        maxX: 155,
+        minZ: 560,
+        maxZ: 702,
+        targetLevelId: 'confessions_alley',
+        targetSpawn: { x: 4625, y: 0, z: 582 },
+        targetFacing: FacingDirection.Right,
+        requireUnlocked: true,
+      },
+    ],
+    playerSpawn: {
+      x: 295,
+      y: 0,
+      z: 612,
+    },
+    backgroundPanels: [
+      {
+        id: 'panel_basketball_court_arena',
+        assetId: STAGE_ASSET_IDS.alleyBasketballCourt,
+        worldX: 0,
+        worldY: 0,
+        width: 1280,
+        height: 720,
+      },
+    ],
+    parallaxLayers: [],
+    encounterZones: [
+      {
+        id: 'zone_basketball_court',
+        label: 'Street Court · Basketball Brawl',
+        triggerX: 340,
+        cameraLockMinX: 0,
+        cameraLockMaxX: 1280,
+        cameraLockY: 0,
+        waves: [
+          [
+            { archetypeId: 'the_girl', x: 864, z: 548, facing: -1 },
+            { archetypeId: 'the_junkie', x: 1024, z: 618, facing: -1 },
+            { archetypeId: 'the_girl', x: 944, z: 674, facing: -1 },
+            { archetypeId: 'the_junkie', x: 1114, z: 566, facing: -1 },
           ],
         ],
         midWaveAmbush: {
           defeatCount: 2,
           calloutText: 'KNIFE PUNK ENTERS!',
           audioCueId: 'knife_draw',
-          spawns: [{ archetypeId: 'knife_punk', x: 5255, z: 626, facing: -1 }],
+          spawns: [{ archetypeId: 'knife_punk', x: 1159, z: 626, facing: -1 }],
         },
       },
     ],
-    stageExitX: 5240,
   };
 }

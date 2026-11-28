@@ -6,7 +6,12 @@ import { AnimationSystem } from '../animation/AnimationSystem';
 import { ActiveHitboxView } from '../combat/CombatTypes';
 import { RaccoonRenderView } from '../events/RaccoonSequence';
 import { BasketballRenderView } from '../events/BasketballSystem';
-import { BackgroundPanelDefinition, LevelDefinition, ParallaxLayerDefinition } from '../levels/LevelTypes';
+import {
+  BackgroundPanelDefinition,
+  LevelDefinition,
+  ParallaxLayerDefinition,
+  StagePortalDefinition,
+} from '../levels/LevelTypes';
 import { Camera25D } from './Camera25D';
 import { ParticlePool } from './ParticlePool';
 
@@ -18,6 +23,7 @@ export interface RenderFrameContext {
   particles: ParticlePool;
   raccoon: RaccoonRenderView;
   basketball: BasketballRenderView;
+  portalFadeAlpha: number;
   showStageGuides: boolean;
   isTitleBackdrop: boolean;
 }
@@ -136,6 +142,12 @@ export class RenderPipeline {
 
     // 5. Depth-sorted entities, scripted raccoon & basketball court props (hidden on Title backdrop)
     if (!frame.isTitleBackdrop) {
+      // Diegetic portal markers (e.g. torn chain-link fence break into Court, or exit back to Alley)
+      const portals = frame.level.portals;
+      if (portals && portals.length > 0) {
+        this.drawPortals(ctx, portals, frame.camera, frame.camera.isLocked());
+      }
+
       // Diegetic hoop-lane alignment guide on court floor when carrying the intact basketball
       if (frame.basketball.active) {
         this.drawBasketballCourtFloorCue(ctx, frame.basketball, frame.camera);
@@ -209,6 +221,14 @@ export class RenderPipeline {
     if (!this.isMobilePerfMode) {
       this.drawVignette(ctx, W, H);
     }
+
+    // 9. Smooth portal transition curtain when entering/exiting the Basketball Court mini-game
+    if (frame.portalFadeAlpha > 0.005) {
+      ctx.save();
+      ctx.fillStyle = `rgba(9, 8, 14, ${Math.min(1, frame.portalFadeAlpha)})`;
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+    }
   }
 
   private drawBackgroundPanels(
@@ -225,8 +245,12 @@ export class RenderPipeline {
 
     for (let i = 0; i < panels.length; i++) {
       const panel = panels[i];
+      const panelY = panel.worldY ?? 0;
+      const panelH = panel.height ?? H;
       const screenX = panel.worldX - offset.x;
+      const screenY = panelY - offset.y;
       if (screenX + panel.width < -2 || screenX > W + 2) continue;
+      if (screenY + panelH < -2 || screenY > H + 2) continue;
 
       const asset = this.assets.getImage(panel.assetId);
       if (!asset) continue;
@@ -235,9 +259,9 @@ export class RenderPipeline {
       ctx.drawImage(
         asset.image,
         Math.floor(screenX),
-        Math.round(-offset.y),
+        Math.round(screenY),
         Math.ceil(panel.width) + 1,
-        H
+        Math.ceil(panelH) + 1
       );
       drewAny = true;
     }
@@ -261,6 +285,75 @@ export class RenderPipeline {
     return drewAny;
   }
 
+  private drawPortals(
+    ctx: CanvasRenderingContext2D,
+    portals: StagePortalDefinition[],
+    camera: Camera25D,
+    cameraLocked: boolean
+  ): void {
+    const offset = camera.getRenderOffset();
+    const W = GAME_CONFIG.LOGICAL_WIDTH;
+    const pulse = (Math.sin(performance.now() * 0.0055) + 1) * 0.5;
+
+    ctx.save();
+    for (let i = 0; i < portals.length; i++) {
+      const portal = portals[i];
+      if (portal.requireUnlocked && cameraLocked) continue;
+
+      const centerX = (portal.minX + portal.maxX) * 0.5 - offset.x;
+      const leftX = portal.minX - offset.x;
+      const rightX = portal.maxX - offset.x;
+      if (rightX < -40 || leftX > W + 40) continue;
+
+      const topZ = portal.minZ - offset.y;
+      const botZ = portal.maxZ - offset.y;
+      const midZ = (topZ + botZ) * 0.5;
+
+      // Subtle warm amber threshold glow on the ground at the break/exit
+      const glow = ctx.createRadialGradient(
+        centerX,
+        midZ,
+        6,
+        centerX,
+        midZ,
+        Math.max(48, (portal.maxX - portal.minX) * 0.52)
+      );
+      glow.addColorStop(0, `rgba(247, 200, 101, ${0.22 + pulse * 0.14})`);
+      glow.addColorStop(1, 'rgba(247, 200, 101, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.ellipse(
+        centerX,
+        midZ,
+        Math.max(44, (portal.maxX - portal.minX) * 0.48),
+        22,
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+
+      // Diegetic comic arrow + crisp label floating gently above the threshold
+      const bob = Math.sin(performance.now() * 0.0065) * 4;
+      const markerX = portal.hintDirection === 'left' ? Math.max(66, centerX) : centerX;
+      const markerY = portal.hintDirection === 'up' ? topZ - 34 + bob : midZ - 64 + bob;
+
+      ctx.textAlign = 'center';
+      ctx.font = '800 14px "Plus Jakarta Sans", sans-serif';
+      const arrow =
+        portal.hintDirection === 'up' ? '▲' : portal.hintDirection === 'left' ? '◄' : '►';
+      const caption =
+        portal.hintDirection === 'left' ? `${arrow} ${portal.label}` : `${portal.label} ${arrow}`;
+
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(10, 9, 14, 0.92)';
+      ctx.strokeText(caption, markerX, markerY);
+      ctx.fillStyle = `rgba(255, 214, 107, ${0.82 + pulse * 0.18})`;
+      ctx.fillText(caption, markerX, markerY);
+    }
+    ctx.restore();
+  }
+
   private drawFloorGuideRails(
     ctx: CanvasRenderingContext2D,
     level: LevelDefinition,
@@ -275,7 +368,7 @@ export class RenderPipeline {
     ctx.setLineDash([6, 6]);
     ctx.lineWidth = 1.5;
 
-    // Back-wall contour (piecewise floorProfile if defined, else flat zMin)
+    // Back-wall & front-curb contours (piecewise floorProfile if defined, else flat rails)
     ctx.beginPath();
     if (level.floorProfile && level.floorProfile.length > 0) {
       for (let i = 0; i < level.floorProfile.length; i++) {
@@ -288,12 +381,22 @@ export class RenderPipeline {
           ctx.lineTo(sx, sy);
         }
       }
+      for (let i = 0; i < level.floorProfile.length; i++) {
+        const pt = level.floorProfile[i];
+        const sx = pt.x - offset.x;
+        const sy = (pt.zMax ?? level.floorZMax) - offset.y;
+        if (i === 0) {
+          ctx.moveTo(sx, sy);
+        } else {
+          ctx.lineTo(sx, sy);
+        }
+      }
     } else {
       ctx.moveTo(0, zMin);
       ctx.lineTo(W, zMin);
+      ctx.moveTo(0, zMax);
+      ctx.lineTo(W, zMax);
     }
-    ctx.moveTo(0, zMax);
-    ctx.lineTo(W, zMax);
     ctx.stroke();
     ctx.setLineDash([]);
 

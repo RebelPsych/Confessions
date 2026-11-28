@@ -5,6 +5,8 @@ export const STAGE_ASSET_IDS = {
   alleyStretchOne: 'stage_alley_stretch_1',
   alleyStretchTwo: 'stage_alley_stretch_2',
   alleyStretchThree: 'stage_alley_stretch_3',
+  alleyFenceDescent: 'stage_alley_fence_descent',
+  alleyLowerStreet: 'stage_alley_lower_street',
   alleyBasketballCourt: 'stage_alley_basketball_court',
   raccoonSheet: 'prop_raccoon_escape_sheet',
 } as const;
@@ -17,8 +19,9 @@ export const RACCOON_SPRITE_CONFIG = {
 } as const;
 
 /**
- * Registers the illustrated Confessions Club exterior, four distinct stitched
- * side-scrolling alley & basketball court panels, and the isolated 6-frame raccoon sheet.
+ * Registers the illustrated Confessions Club exterior, continuous stitched
+ * side-scrolling & descending alley panels, standalone Basketball Court arena,
+ * and the isolated 6-frame raccoon sheet.
  */
 export function registerStageAssets(assets: AssetRegistry): void {
   void assets.registerBatch([
@@ -43,8 +46,18 @@ export function registerStageAssets(assets: AssetRegistry): void {
       category: 'environment',
     },
     {
+      id: STAGE_ASSET_IDS.alleyFenceDescent,
+      src: '/src/assets/images/alley_panel_fence_stitched.png',
+      category: 'environment',
+    },
+    {
+      id: STAGE_ASSET_IDS.alleyLowerStreet,
+      src: '/src/assets/images/alley_panel_lower_stitched.png',
+      category: 'environment',
+    },
+    {
       id: STAGE_ASSET_IDS.alleyBasketballCourt,
-      src: '/src/assets/images/alley_panel_4_stitched.png',
+      src: '/src/assets/images/basketball_court_arena.png',
       category: 'environment',
     },
     {

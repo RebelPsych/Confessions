@@ -10,11 +10,12 @@ import { EnemyAISystem } from '../systems/enemies/EnemyAISystem';
 import { InputSystem } from '../systems/input/InputSystem';
 import { InputAction } from '../systems/input/InputTypes';
 import { LevelSystem } from '../systems/levels/LevelSystem';
+import { StagePortalDefinition } from '../systems/levels/LevelTypes';
 import { MenuSystem } from '../systems/menus/MenuSystem';
 import { Camera25D } from '../systems/rendering/Camera25D';
 import { ParticlePool } from '../systems/rendering/ParticlePool';
 import { RenderPipeline } from '../systems/rendering/RenderPipeline';
-import { RaccoonSequence } from '../systems/events/RaccoonSequence';
+import { RaccoonRenderView, RaccoonSequence } from '../systems/events/RaccoonSequence';
 import { BasketballSystem, BasketballUpdateCallbacks } from '../systems/events/BasketballSystem';
 import {
   registerRichardCharacter,
@@ -62,6 +63,22 @@ export class GameEngine {
   private score = 0;
   private hudSyncTimer = 0;
   private running = false;
+  private portalFadeAlpha = 0;
+  private portalCooldown = 0;
+  private portalTransition: {
+    phase: 'fade_out' | 'fade_in';
+    portal: StagePortalDefinition;
+  } | null = null;
+
+  private static readonly HIDDEN_RACCOON_VIEW: RaccoonRenderView = {
+    visible: false,
+    assetId: '',
+    frameIndex: 0,
+    position: { x: 0, y: 0, z: 0 },
+    clipBottomScreenY: null,
+    rotationRad: 0,
+    hasLedRight: true,
+  };
 
   private boundLoop: (timestamp: number) => void;
   private boundResize: () => void;
@@ -199,9 +216,10 @@ export class GameEngine {
     this.audio.unlock();
     this.audio.playCue('ui_confirm');
     this.input.clearAll();
-    this.loadStage(this.levels.getActiveLevel().id);
+    const defaultId = this.levels.registry.getDefaultLevel().id;
+    this.loadStage(defaultId);
     this.menus.setScreen(GameScreenState.Playing);
-    this.bus.emit('engine:reset', { stageId: this.levels.getActiveLevel().id });
+    this.bus.emit('engine:reset', { stageId: defaultId });
     this.pushHudSnapshot();
   }
 
@@ -229,6 +247,9 @@ export class GameEngine {
     this.hitstopTimer = 0;
     this.elapsedStageSeconds = 0;
     this.score = 0;
+    this.portalFadeAlpha = 0;
+    this.portalCooldown = 0;
+    this.portalTransition = null;
 
     // Create Richard with his registered illustrated sprite sheet and ground anchor
     this.player = createEntity({
@@ -260,7 +281,43 @@ export class GameEngine {
     this.entities = [this.player];
     this.raccoon.reset(level.id === 'confessions_alley');
     this.basketball.reset(level.basketballCourt);
-    this.camera.snapTo(this.player.position.x);
+    this.camera.snapTo(
+      this.player.position.x,
+      this.levels.getDesiredCameraYAt(this.player.position.x)
+    );
+  }
+
+  private executePortalTransition(portal: StagePortalDefinition): void {
+    if (!this.player) return;
+
+    const targetLevel = this.levels.switchLevelPreserveProgress(
+      portal.targetLevelId,
+      this.camera,
+      portal.targetSpawn.x
+    );
+
+    this.player.position.x = portal.targetSpawn.x;
+    this.player.position.y = portal.targetSpawn.y;
+    this.player.position.z = portal.targetSpawn.z;
+    this.player.velocity.x = 0;
+    this.player.velocity.y = 0;
+    this.player.velocity.z = 0;
+    this.player.grounded = true;
+    this.player.combat.activeMoveId = null;
+    this.player.combat.hitstunTimer = 0;
+    if (portal.targetFacing !== undefined) {
+      this.player.facing = portal.targetFacing;
+    }
+
+    this.entities = [this.player];
+    this.particles.clear();
+    this.hitstopTimer = 0;
+    this.basketball.reset(targetLevel.basketballCourt);
+    this.camera.snapTo(
+      this.player.position.x,
+      this.levels.getDesiredCameraYAt(this.player.position.x)
+    );
+    this.pushHudSnapshot();
   }
 
   // --- Main Fixed-Timestep 60fps Loop ---
@@ -309,14 +366,19 @@ export class GameEngine {
       }
     }
 
+    const activeLevel = this.levels.getActiveLevel();
     this.renderer.render({
-      level: this.levels.getActiveLevel(),
+      level: activeLevel,
       camera: this.camera,
       entities: this.entities,
       activeHitboxes: this.combat.getActiveHitboxes(),
       particles: this.particles,
-      raccoon: this.raccoon.getRenderView(),
+      raccoon:
+        activeLevel.id === 'confessions_alley'
+          ? this.raccoon.getRenderView()
+          : GameEngine.HIDDEN_RACCOON_VIEW,
       basketball: this.basketball.getRenderView(this.player),
+      portalFadeAlpha: this.portalFadeAlpha,
       showStageGuides: this.menus.getSettings().showStageGuides,
       isTitleBackdrop: activeScreen === GameScreenState.Title,
     });
@@ -371,11 +433,44 @@ export class GameEngine {
   }
 
   private stepSimulation(dt: number): void {
+    // Handle smooth fade transitions through stage portals (e.g. fence break <-> Basketball Court)
+    if (this.portalTransition) {
+      const fadeSpeed = 1 / 0.16;
+      if (this.player) {
+        this.player.velocity.x = 0;
+        this.player.velocity.z = 0;
+      }
+
+      if (this.portalTransition.phase === 'fade_out') {
+        this.portalFadeAlpha = Math.min(1, this.portalFadeAlpha + fadeSpeed * dt);
+        if (this.portalFadeAlpha >= 1) {
+          this.executePortalTransition(this.portalTransition.portal);
+          this.portalTransition.phase = 'fade_in';
+        }
+      } else {
+        this.portalFadeAlpha = Math.max(0, this.portalFadeAlpha - fadeSpeed * dt);
+        if (this.portalFadeAlpha <= 0) {
+          this.portalTransition = null;
+          this.portalCooldown = 0.65;
+        }
+      }
+      return;
+    }
+
+    if (this.portalCooldown > 0) {
+      this.portalCooldown = Math.max(0, this.portalCooldown - dt);
+    }
+
     // Hitstop pauses gameplay kinematics briefly on heavy hits while camera shake decays
     if (this.hitstopTimer > 0) {
       this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
       if (this.player) {
-        this.camera.follow(this.player.position.x, this.player.facing, dt);
+        this.camera.follow(
+          this.player.position.x,
+          this.player.facing,
+          dt,
+          this.levels.getDesiredCameraYAt(this.player.position.x)
+        );
       }
       return;
     }
@@ -412,7 +507,7 @@ export class GameEngine {
     this.integratePhysics(dt);
     this.basketball.update(dt, this.player, this.entities, this.particles, ballCallbacks);
     this.animation.update(this.entities, dt);
-    if (this.player) {
+    if (this.player && this.levels.getActiveLevel().id === 'confessions_alley') {
       this.raccoon.update(dt, this.player.position.x, this.elapsedStageSeconds, this.particles);
     }
     this.particles.update(dt);
@@ -435,7 +530,33 @@ export class GameEngine {
           this.basketball.spawnCallout(ambush.calloutText, lead.x - 40, 265, lead.z, '#ff6861');
         }
       },
+      onZoneCleared: (zone) => {
+        if (zone.id === 'zone_basketball_court' && this.player) {
+          this.score += 1000;
+          this.bus.emit('audio:cue', { cueId: 'ui_confirm', volume: 0.55 });
+          this.basketball.spawnCallout(
+            'COURT CLEARED! +1000',
+            this.player.position.x,
+            245,
+            this.player.position.z,
+            '#f7c865'
+          );
+        }
+      },
     });
+
+    // Check enterable stage portals (e.g. walking into the break in the chain-link fence)
+    if (this.player && this.portalCooldown <= 0) {
+      const triggeredPortal = this.levels.findTriggeredPortal(this.player, this.camera);
+      if (triggeredPortal) {
+        this.portalTransition = {
+          phase: 'fade_out',
+          portal: triggeredPortal,
+        };
+        this.input.clearAll();
+        this.audio.playCue('ui_select');
+      }
+    }
 
     // Prune defeated enemies in-place after their 4-frame death animation and fade-out finish
     for (let i = this.entities.length - 1; i >= 0; i--) {
@@ -450,7 +571,12 @@ export class GameEngine {
     }
 
     if (this.player) {
-      this.camera.follow(this.player.position.x, this.player.facing, dt);
+      this.camera.follow(
+        this.player.position.x,
+        this.player.facing,
+        dt,
+        this.levels.getDesiredCameraYAt(this.player.position.x)
+      );
     }
   }
 
@@ -567,6 +693,7 @@ export class GameEngine {
     ).length;
 
     const showAdvanceCue =
+      level.id === 'confessions_alley' &&
       !this.camera.isLocked() &&
       activeEnemyCount === 0 &&
       !this.levels.isStageCleared() &&

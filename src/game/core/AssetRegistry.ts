@@ -142,18 +142,18 @@ export class AssetRegistry {
             resolve(entry);
           }, isPlayerOrOpening);
         } else {
-          // Pre-scale oversized environment plates once to native 1280x720 so drawImage is a fast 1:1 blit
+          // Pre-scale oversized wide environment plates once to 1280px width so drawImage is a fast 1:1 blit
           if (
             meta.category === 'environment' &&
             typeof document !== 'undefined' &&
-            (image.naturalWidth > 1280 || image.naturalHeight > 720)
+            image.naturalWidth > 1280
           ) {
             const targetW = 1280;
-            const targetH = 720;
+            const targetH = Math.max(1, Math.round(image.naturalHeight * (targetW / image.naturalWidth)));
             const plateCanvas = document.createElement('canvas');
             plateCanvas.width = targetW;
             plateCanvas.height = targetH;
-            const plateCtx = plateCanvas.getContext('2d', { alpha: false });
+            const plateCtx = plateCanvas.getContext('2d');
             if (plateCtx) {
               plateCtx.imageSmoothingEnabled = true;
               plateCtx.imageSmoothingQuality = 'medium';
