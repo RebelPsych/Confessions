@@ -201,19 +201,27 @@ export class LevelSystem {
 
   /**
    * Checks whether the player has stepped into an active enterable stage portal
-   * (such as the torn break in the chain-link fence or the court exit back to the alley).
+   * (such as the torn break in the chain-link fence, the open Velvet Lounge doors,
+   * or the court exit back to the alley).
    */
-  findTriggeredPortal(player: GameEntity, camera: Camera25D): StagePortalDefinition | null {
+  findTriggeredPortal(
+    player: GameEntity,
+    camera: Camera25D,
+    moveZ = 0
+  ): StagePortalDefinition | null {
     const portals = this.activeLevel.portals;
     if (!portals || portals.length === 0 || player.combat.isDead) return null;
 
     const locked = camera.isLocked() || this.activeZone !== null;
+    const levelCompleted = this.isLevelCompleted(this.activeLevel.id);
     const px = player.position.x;
     const pz = player.position.z;
 
     for (let i = 0; i < portals.length; i++) {
       const portal = portals[i];
       if (portal.requireUnlocked && locked) continue;
+      if (portal.requireAllEncountersCleared && !levelCompleted) continue;
+      if (portal.requireMoveUp && moveZ > -0.25) continue;
       if (
         px >= portal.minX &&
         px <= portal.maxX &&

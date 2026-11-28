@@ -18,6 +18,7 @@ import {
   ParallaxLayerDefinition,
   StagePortalDefinition,
 } from '../levels/LevelTypes';
+import { STAGE_ASSET_IDS } from '../../characters/stageAssets';
 import { Camera25D } from './Camera25D';
 import { ParticlePool } from './ParticlePool';
 
@@ -71,6 +72,8 @@ export interface RenderFrameContext {
   openingTitle: OpeningTitleRenderView;
   perspective2DBlend: number;
   portalFadeAlpha: number;
+  velvetLoungeDoorsOpen: number;
+  allEncountersCleared: boolean;
   showStageGuides: boolean;
   isTitleBackdrop: boolean;
 }
@@ -179,6 +182,15 @@ export class RenderPipeline {
       this.drawBackdrop(ctx, W, H);
     }
 
+    // 2a. Confessions Alley -> Velvet Lounge exterior double doors swinging open after clearing encounters
+    if (
+      !frame.isTitleBackdrop &&
+      frame.level.id === 'confessions_alley' &&
+      frame.velvetLoungeDoorsOpen > 0.005
+    ) {
+      this.drawVelvetLoungeExteriorDoors(ctx, frame.camera, frame.velvetLoungeDoorsOpen);
+    }
+
     // 2b. Velvet Room Grand Entrance: open archway next-layered-screen slot & theatrical showroom atmosphere
     if (!frame.isTitleBackdrop && frame.velvetRoom.active) {
       this.drawVelvetArchwayLayer(ctx, frame);
@@ -212,10 +224,16 @@ export class RenderPipeline {
 
     // 5. Depth-sorted entities, scripted raccoon & basketball court props (hidden on Title backdrop)
     if (!frame.isTitleBackdrop) {
-      // Diegetic portal markers (e.g. torn chain-link fence break into Court, or exit back to Alley)
+      // Diegetic portal markers (e.g. open Velvet Lounge doors, torn fence break into Court)
       const portals = frame.level.portals;
       if (portals && portals.length > 0) {
-        this.drawPortals(ctx, portals, frame.camera, frame.camera.isLocked());
+        this.drawPortals(
+          ctx,
+          portals,
+          frame.camera,
+          frame.camera.isLocked(),
+          frame.allEncountersCleared
+        );
       }
 
       // Diegetic hoop-lane alignment guide on court floor when carrying the intact basketball
@@ -445,11 +463,227 @@ export class RenderPipeline {
     return drewAny;
   }
 
+  private drawVelvetLoungeExteriorDoors(
+    ctx: CanvasRenderingContext2D,
+    camera: Camera25D,
+    openProgress: number
+  ): void {
+    const offset = camera.getRenderOffset();
+    const W = GAME_CONFIG.LOGICAL_WIDTH;
+
+    // Exact inner double-door frame on panel_master_5 (worldX: 6400..7680, worldY: -260..720)
+    const doorLeft = 6900 - offset.x;
+    const doorRight = 7138 - offset.x;
+    const doorW = doorRight - doorLeft;
+    const doorMid = doorLeft + doorW * 0.5;
+    const doorTop = 258 - offset.y;
+    const doorBottom = 578 - offset.y;
+    const doorH = doorBottom - doorTop;
+
+    if (doorRight < -120 || doorLeft > W + 120) return;
+
+    const t = 1 - Math.pow(1 - Math.max(0, Math.min(1, openProgress)), 3);
+    const pulse = (Math.sin(performance.now() * 0.0045) + 1) * 0.5;
+
+    ctx.save();
+
+    // 1. Clipped open doorway interior (revealing the Grand Entrance foyer behind the double doors)
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(doorLeft, doorTop, doorW, doorH);
+    ctx.clip();
+
+    // Deep burgundy-noir foyer cavity
+    const cavityGrad = ctx.createLinearGradient(doorMid, doorTop, doorMid, doorBottom);
+    cavityGrad.addColorStop(0, '#2a0812');
+    cavityGrad.addColorStop(0.55, '#461020');
+    cavityGrad.addColorStop(1, '#18070d');
+    ctx.fillStyle = cavityGrad;
+    ctx.fillRect(doorLeft, doorTop, doorW, doorH);
+
+    // Subtle recessed glimpse of the Grand Entrance interior backdrop
+    const foyerAsset = this.assets.getImage(STAGE_ASSET_IDS.velvetGrandEntrance);
+    if (foyerAsset) {
+      ctx.save();
+      ctx.globalAlpha = 0.72 * t;
+      const img = foyerAsset.image;
+      const sx = img.width * 0.24;
+      const sy = img.height * 0.06;
+      const sw = img.width * 0.52;
+      const sh = img.height * 0.88;
+      ctx.drawImage(img, sx, sy, sw, sh, doorLeft - 14, doorTop - 6, doorW + 28, doorH + 12);
+      ctx.restore();
+    }
+
+    // Warm chandelier gold + crimson glow radiating from inside the Velvet Room
+    const chandelierGlow = ctx.createRadialGradient(
+      doorMid,
+      doorTop + doorH * 0.26,
+      10,
+      doorMid,
+      doorTop + doorH * 0.45,
+      doorH * 0.75
+    );
+    chandelierGlow.addColorStop(0, `rgba(255, 224, 152, ${(0.52 + pulse * 0.08) * t})`);
+    chandelierGlow.addColorStop(0.45, `rgba(226, 134, 68, ${0.26 * t})`);
+    chandelierGlow.addColorStop(0.8, `rgba(154, 18, 52, ${0.18 * t})`);
+    chandelierGlow.addColorStop(1, 'rgba(18, 6, 12, 0.35)');
+    ctx.fillStyle = chandelierGlow;
+    ctx.fillRect(doorLeft, doorTop, doorW, doorH);
+
+    // Subtle recessed architectural jamb shadow around top & sides of the open frame
+    const lintelShadow = ctx.createLinearGradient(0, doorTop, 0, doorTop + 36);
+    lintelShadow.addColorStop(0, 'rgba(8, 4, 10, 0.78)');
+    lintelShadow.addColorStop(1, 'rgba(8, 4, 10, 0)');
+    ctx.fillStyle = lintelShadow;
+    ctx.fillRect(doorLeft, doorTop, doorW, 36);
+
+    // 2. Perspective-swinging left & right double-door leaves (hinged inward on outer jambs)
+    const swingAngle = t * 1.24; // ~71 deg inward swing
+    const halfW = doorW * 0.5;
+    const leafW = Math.max(26, halfW * Math.cos(swingAngle));
+    const recedeTop = Math.sin(swingAngle) * 18;
+    const recedeBot = Math.sin(swingAngle) * 9;
+
+    const drawDoorLeaf = (side: 'left' | 'right') => {
+      const hingeX = side === 'left' ? doorLeft : doorRight;
+      const innerX = side === 'left' ? doorLeft + leafW : doorRight - leafW;
+      const innerTopY = doorTop + recedeTop;
+      const innerBotY = doorBottom - recedeBot;
+
+      // Dark wood leaf body in graphic-novel noir palette
+      ctx.beginPath();
+      ctx.moveTo(hingeX, doorTop);
+      ctx.lineTo(innerX, innerTopY);
+      ctx.lineTo(innerX, innerBotY);
+      ctx.lineTo(hingeX, doorBottom);
+      ctx.closePath();
+
+      const woodGrad = ctx.createLinearGradient(hingeX, 0, innerX, 0);
+      woodGrad.addColorStop(0, '#271a26');
+      woodGrad.addColorStop(0.7, '#342230');
+      woodGrad.addColorStop(1, '#482d38');
+      ctx.fillStyle = woodGrad;
+      ctx.fill();
+
+      // Recessed inner door panel molding
+      const padOuter = 0.14;
+      const padInner = 0.84;
+      const lerpX = (u: number) => hingeX + (innerX - hingeX) * u;
+      const lerpTopY = (u: number) => doorTop + (innerTopY - doorTop) * u;
+      const lerpBotY = (u: number) => doorBottom + (innerBotY - doorBottom) * u;
+      const panelPt = (u: number, v: number) => {
+        const ty = lerpTopY(u);
+        const by = lerpBotY(u);
+        return { x: lerpX(u), y: ty + (by - ty) * v };
+      };
+
+      const p1 = panelPt(padOuter, 0.08);
+      const p2 = panelPt(padInner, 0.08);
+      const p3 = panelPt(padInner, 0.84);
+      const p4 = panelPt(padOuter, 0.84);
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.lineTo(p3.x, p3.y);
+      ctx.lineTo(p4.x, p4.y);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(18, 12, 20, 0.42)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(12, 7, 14, 0.85)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Bottom brass kickplate matching stage_tile_5.jpg
+      const k1 = panelPt(0.06, 0.88);
+      const k2 = panelPt(0.94, 0.88);
+      const k3 = panelPt(0.94, 0.98);
+      const k4 = panelPt(0.06, 0.98);
+      ctx.beginPath();
+      ctx.moveTo(k1.x, k1.y);
+      ctx.lineTo(k2.x, k2.y);
+      ctx.lineTo(k3.x, k3.y);
+      ctx.lineTo(k4.x, k4.y);
+      ctx.closePath();
+      ctx.fillStyle = '#8b6a38';
+      ctx.fill();
+      ctx.strokeStyle = '#120b12';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // Diagonal brass push-bars matching stage_tile_5.jpg
+      for (const barOffset of [0, 0.085]) {
+        const bStart = panelPt(0.12, 0.62 + barOffset);
+        const bEnd = panelPt(0.92, 0.42 + barOffset);
+        ctx.beginPath();
+        ctx.moveTo(bStart.x, bStart.y);
+        ctx.lineTo(bEnd.x, bEnd.y);
+        ctx.strokeStyle = '#140c10';
+        ctx.lineWidth = 5.5;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+        ctx.strokeStyle = '#d3a552';
+        ctx.lineWidth = 2.6;
+        ctx.stroke();
+      }
+
+      // Warm golden chandelier rim-light catching the swinging inner edge of the door
+      ctx.beginPath();
+      ctx.moveTo(innerX, innerTopY);
+      ctx.lineTo(innerX, innerBotY);
+      ctx.strokeStyle = `rgba(255, 212, 134, ${0.72 * t})`;
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+
+      // Crisp dark comic-ink frame outline
+      ctx.beginPath();
+      ctx.moveTo(hingeX, doorTop);
+      ctx.lineTo(innerX, innerTopY);
+      ctx.lineTo(innerX, innerBotY);
+      ctx.lineTo(hingeX, doorBottom);
+      ctx.closePath();
+      ctx.strokeStyle = '#0c0710';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+    };
+
+    drawDoorLeaf('left');
+    drawDoorLeaf('right');
+
+    ctx.restore(); // end doorway clip
+
+    // 3. Warm golden-crimson interior light spilling outward across the wet sidewalk
+    const spillDepth = 128;
+    const spillGrad = ctx.createLinearGradient(doorMid, doorBottom - 4, doorMid, doorBottom + spillDepth);
+    spillGrad.addColorStop(0, `rgba(255, 212, 132, ${(0.38 + pulse * 0.06) * t})`);
+    spillGrad.addColorStop(0.45, `rgba(226, 98, 92, ${0.18 * t})`);
+    spillGrad.addColorStop(1, 'rgba(226, 98, 92, 0)');
+    ctx.fillStyle = spillGrad;
+    ctx.beginPath();
+    ctx.moveTo(doorLeft + 10, doorBottom);
+    ctx.lineTo(doorRight - 10, doorBottom);
+    ctx.lineTo(doorRight + 74, doorBottom + spillDepth);
+    ctx.lineTo(doorLeft - 74, doorBottom + spillDepth);
+    ctx.closePath();
+    ctx.fill();
+
+    // Subtle brass threshold highlight along the open doorway floor line
+    ctx.strokeStyle = `rgba(255, 216, 138, ${0.65 * t})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(doorLeft + 16, doorBottom);
+    ctx.lineTo(doorRight - 16, doorBottom);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
   private drawPortals(
     ctx: CanvasRenderingContext2D,
     portals: StagePortalDefinition[],
     camera: Camera25D,
-    cameraLocked: boolean
+    cameraLocked: boolean,
+    allEncountersCleared: boolean
   ): void {
     const offset = camera.getRenderOffset();
     const W = GAME_CONFIG.LOGICAL_WIDTH;
@@ -459,6 +693,7 @@ export class RenderPipeline {
     for (let i = 0; i < portals.length; i++) {
       const portal = portals[i];
       if (portal.requireUnlocked && cameraLocked) continue;
+      if (portal.requireAllEncountersCleared && !allEncountersCleared) continue;
 
       const centerX = (portal.minX + portal.maxX) * 0.5 - offset.x;
       const leftX = portal.minX - offset.x;
@@ -496,7 +731,11 @@ export class RenderPipeline {
       // Diegetic comic arrow + crisp label floating gently above the threshold
       const bob = Math.sin(performance.now() * 0.0065) * 4;
       const markerX = portal.hintDirection === 'left' ? Math.max(66, centerX) : centerX;
-      const markerY = portal.hintDirection === 'up' ? topZ - 34 + bob : midZ - 64 + bob;
+      const markerY = portal.requireMoveUp
+        ? topZ - 242 + bob
+        : portal.hintDirection === 'up'
+          ? topZ - 34 + bob
+          : midZ - 64 + bob;
 
       ctx.textAlign = 'center';
       ctx.font = '800 14px "Plus Jakarta Sans", sans-serif';

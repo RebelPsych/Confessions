@@ -93,6 +93,10 @@ export interface StagePortalDefinition {
   targetFacing?: FacingDirection;
   /** When true, portal is only active while no encounter camera lock is active */
   requireUnlocked?: boolean;
+  /** When true, portal stays closed/locked until every encounter zone in the stage is cleared */
+  requireAllEncountersCleared?: boolean;
+  /** When true, player must press Up while standing at the doorway to enter */
+  requireMoveUp?: boolean;
 }
 
 export interface PerspectiveZoneDefinition {

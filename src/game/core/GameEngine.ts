@@ -92,6 +92,8 @@ export class GameEngine {
   private breatherTimer = 0;
   private breatherMessage: string | null = null;
   private velvetBreatherTriggered = false;
+  private velvetDoorsOpenProgress = 0;
+  private velvetDoorsAnnounced = false;
   private perspective2DBlend = 0;
 
   // Opening Title Screen & First-Screen Wall-Leaning Cigarette choreography
@@ -402,6 +404,8 @@ export class GameEngine {
     this.breatherTimer = 0;
     this.breatherMessage = null;
     this.velvetBreatherTriggered = false;
+    this.velvetDoorsOpenProgress = 0;
+    this.velvetDoorsAnnounced = false;
     this.perspective2DBlend = 0;
     this.lastHitEnemyId = null;
 
@@ -468,12 +472,22 @@ export class GameEngine {
     this.player.velocity.x = 0;
     this.player.velocity.y = 0;
     this.player.velocity.z = 0;
+    this.player.render.scale.x = RICHARD_WALK_CONFIG.visualScale;
+    this.player.render.scale.y = RICHARD_WALK_CONFIG.visualScale;
     this.player.grounded = true;
     this.player.combat.activeMoveId = null;
     this.player.combat.hitstunTimer = 0;
     this.cancelSmoking(false);
     if (portal.targetFacing !== undefined) {
       this.player.facing = portal.targetFacing;
+    }
+
+    if (
+      targetLevel.id === 'confessions_alley' &&
+      this.levels.isLevelCompleted('confessions_alley')
+    ) {
+      this.velvetDoorsOpenProgress = 1;
+      this.velvetDoorsAnnounced = true;
     }
 
     this.entities = [this.player];
@@ -571,6 +585,8 @@ export class GameEngine {
       openingTitle,
       perspective2DBlend: this.perspective2DBlend,
       portalFadeAlpha: this.portalFadeAlpha,
+      velvetLoungeDoorsOpen: this.velvetDoorsOpenProgress,
+      allEncountersCleared: this.levels.isLevelCompleted(activeLevel.id),
       showStageGuides: settings.showStageGuides,
       isTitleBackdrop,
     });
@@ -974,15 +990,27 @@ export class GameEngine {
   }
 
   private stepSimulation(dt: number): void {
-    // Handle smooth fade transitions through stage portals (e.g. fence break <-> Basketball Court)
+    // Handle smooth fade transitions through stage portals (e.g. Velvet Lounge open doors, fence break)
     if (this.portalTransition) {
-      const fadeSpeed = 1 / 0.16;
+      const isUpDoorEntry = Boolean(this.portalTransition.portal.requireMoveUp);
+      const fadeSpeed = isUpDoorEntry && this.portalTransition.phase === 'fade_out' ? 1 / 0.34 : 1 / 0.16;
       if (this.player) {
         this.player.velocity.x = 0;
         this.player.velocity.z = 0;
       }
 
       if (this.portalTransition.phase === 'fade_out') {
+        if (isUpDoorEntry && this.player) {
+          const doorCenterX =
+            (this.portalTransition.portal.minX + this.portalTransition.portal.maxX) * 0.5;
+          const dx = doorCenterX - this.player.position.x;
+          this.player.position.x += dx * Math.min(1, dt * 8);
+          this.player.position.z = Math.max(582, this.player.position.z - 125 * dt);
+          const depthShrink = 1 - 0.14 * this.portalFadeAlpha;
+          this.player.render.scale.x = RICHARD_WALK_CONFIG.visualScale * depthShrink;
+          this.player.render.scale.y = RICHARD_WALK_CONFIG.visualScale * depthShrink;
+          this.animation.update([this.player], dt);
+        }
         this.portalFadeAlpha = Math.min(1, this.portalFadeAlpha + fadeSpeed * dt);
         if (this.portalFadeAlpha >= 1) {
           this.executePortalTransition(this.portalTransition.portal);
@@ -1241,14 +1269,46 @@ export class GameEngine {
       deferEncounterTriggers
     );
 
-    // Check enterable stage portals (e.g. walking into the break in the chain-link fence)
+    // Swing open the Velvet Lounge exterior double doors once all confessions_alley encounters are complete
+    if (
+      this.levels.getActiveLevel().id === 'confessions_alley' &&
+      this.levels.isLevelCompleted('confessions_alley')
+    ) {
+      if (this.velvetDoorsOpenProgress < 1) {
+        this.velvetDoorsOpenProgress = Math.min(1, this.velvetDoorsOpenProgress + dt * 1.12);
+      }
+      if (!this.velvetDoorsAnnounced) {
+        this.velvetDoorsAnnounced = true;
+        this.bus.emit('audio:cue', { cueId: 'ui_confirm', volume: 0.6 });
+        this.basketball.spawnCallout(
+          'VELVET LOUNGE DOORS OPEN! ▲',
+          7019,
+          268,
+          620,
+          '#f7c865'
+        );
+        this.breatherTimer = 7.2;
+        this.breatherMessage = 'The Velvet Lounge doors are open · Move Up at the doorway to enter';
+      }
+    }
+
+    // Check enterable stage portals (e.g. moving Up into the open Velvet Lounge doors or fence break)
     if (this.player && this.portalCooldown <= 0) {
-      const triggeredPortal = this.levels.findTriggeredPortal(this.player, this.camera);
-      if (triggeredPortal) {
+      const moveZ = this.input.getSnapshot().move.z;
+      const triggeredPortal = this.levels.findTriggeredPortal(this.player, this.camera, moveZ);
+      const velvetDoorReady =
+        !triggeredPortal ||
+        triggeredPortal.id !== 'portal_to_velvet_room' ||
+        this.velvetDoorsOpenProgress >= 0.45;
+      if (triggeredPortal && velvetDoorReady) {
         this.portalTransition = {
           phase: 'fade_out',
           portal: triggeredPortal,
         };
+        if (triggeredPortal.requireMoveUp) {
+          this.cancelSmoking(false);
+          this.animation.play(this.player, 'walk', true);
+        }
         this.input.clearAll();
         this.audio.playCue('ui_select');
       }
@@ -1760,8 +1820,14 @@ export class GameEngine {
       }
     }
 
+    const velvetDoorsOpenHere =
+      level.id === 'confessions_alley' &&
+      this.levels.isLevelCompleted('confessions_alley') &&
+      this.player !== null &&
+      this.player.position.x >= 6500;
     const showAdvanceCue =
       (level.id === 'confessions_alley' || level.id === 'velvet_grand_entrance') &&
+      !velvetDoorsOpenHere &&
       !this.camera.isLocked() &&
       activeEnemyCount === 0 &&
       !this.levels.isStageCleared() &&
