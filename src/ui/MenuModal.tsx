@@ -1,6 +1,41 @@
-import { GameScreenState, GameSettings, HudSnapshot, TouchControlsMode } from '../game/core/types';
+import {
+  GameCheats,
+  GameScreenState,
+  GameSettings,
+  HudSnapshot,
+  TouchControlsMode,
+} from '../game/core/types';
 
-export type ModalSubView = 'main' | 'settings' | 'controls';
+export type ModalSubView = 'main' | 'settings' | 'controls' | 'cheats';
+
+interface CheatOptionDef {
+  key: keyof GameCheats;
+  name: string;
+  description: string;
+}
+
+const CHEAT_OPTIONS: readonly CheatOptionDef[] = [
+  {
+    key: 'invulnerability',
+    name: 'Invulnerability',
+    description: 'When Health runs out Richard does not die',
+  },
+  {
+    key: 'infiniteAmmo',
+    name: 'Infinite Ammo',
+    description: 'Unlimited ammo',
+  },
+  {
+    key: 'oneHitKill',
+    name: 'One Hit Kill',
+    description: 'One hit to kill any enemy including bosses',
+  },
+  {
+    key: 'doubleSpeed',
+    name: '2x Speed',
+    description: 'Speeds up game 2x',
+  },
+];
 
 interface MenuModalProps {
   screen: GameScreenState;
@@ -40,11 +75,22 @@ export function MenuModal({
       ? 'Settings'
       : subView === 'controls'
         ? 'Controls'
-        : screen === GameScreenState.Paused
-          ? 'Paused'
-          : screen === GameScreenState.StageClear
-            ? 'Stage Clear'
-            : 'Defeated';
+        : subView === 'cheats'
+          ? 'Cheats'
+          : screen === GameScreenState.Paused
+            ? 'Paused'
+            : screen === GameScreenState.StageClear
+              ? 'Stage Clear'
+              : 'Defeated';
+
+  const handleToggleCheat = (key: keyof GameCheats, checked: boolean) => {
+    onUpdateSettings({
+      cheats: {
+        ...settings.cheats,
+        [key]: checked,
+      },
+    });
+  };
 
   return (
     <div
@@ -53,8 +99,8 @@ export function MenuModal({
       aria-modal="true"
       aria-label={heading}
     >
-      <div className="w-full max-w-md bg-[#17141b] border border-[#f2ece4]/14 rounded-lg p-6 sm:p-7 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-[#f2ece4]/10 pb-4 mb-5">
+      <div className="w-full max-w-md max-h-full overflow-y-auto bg-[#17141b] border border-[#f2ece4]/14 rounded-lg p-5 sm:p-7 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-[#f2ece4]/10 pb-3.5 mb-5">
           <h2 className="font-display text-2xl font-semibold text-[#f2ece4] tracking-tight">
             {heading}
           </h2>
@@ -69,13 +115,42 @@ export function MenuModal({
           )}
         </div>
 
-        {subView === 'settings' ? (
+        {subView === 'cheats' ? (
+          <div className="divide-y divide-[#f2ece4]/10">
+            {CHEAT_OPTIONS.map((cheat) => {
+              const enabled = Boolean(settings.cheats[cheat.key]);
+              return (
+                <label
+                  key={cheat.key}
+                  htmlFor={`cheat-${cheat.key}`}
+                  className="flex items-start justify-between gap-4 py-3.5 first:pt-0 last:pb-0 cursor-pointer group"
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-[#f2ece4] group-hover:text-white transition-colors">
+                      {cheat.name}
+                    </div>
+                    <div className="text-xs text-[#a39b93] mt-0.5 leading-relaxed">
+                      {cheat.description}
+                    </div>
+                  </div>
+                  <input
+                    id={`cheat-${cheat.key}`}
+                    type="checkbox"
+                    checked={enabled}
+                    onChange={(e) => handleToggleCheat(cheat.key, e.target.checked)}
+                    className="mt-0.5 w-5 h-5 shrink-0 accent-[#c83a32] rounded cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c9a25b]"
+                  />
+                </label>
+              );
+            })}
+          </div>
+        ) : subView === 'settings' ? (
           <div className="space-y-5">
             {/* Audio Mute Toggle */}
             <div className="flex items-center justify-between gap-4">
               <div>
                 <div className="text-sm font-medium text-[#f2ece4]">Audio</div>
-                <div className="text-xs text-[#a39b93]">Sound effects and stage cues</div>
+                <div className="text-xs text-[#a39b93]">Rain ambience, sound effects, and cues</div>
               </div>
               <button
                 type="button"
@@ -166,20 +241,20 @@ export function MenuModal({
         ) : subView === 'controls' ? (
           <div className="space-y-4 text-sm">
             <div className="grid grid-cols-2 gap-y-2.5 gap-x-4 text-xs sm:text-sm">
-              <span className="text-[#a39b93]">Move (2.5D Plane)</span>
+              <span className="text-[#a39b93]">Move (2.5D / 2D)</span>
               <span className="text-right font-mono text-[#f2ece4]">WASD / Arrows / Stick</span>
 
-              <span className="text-[#a39b93]">Light Combo</span>
-              <span className="text-right font-mono text-[#f2ece4]">J / Z / Light Pad</span>
+              <span className="text-[#a39b93]">Kick Combo</span>
+              <span className="text-right font-mono text-[#f2ece4]">J / Z / Kick Pad</span>
 
-              <span className="text-[#a39b93]">Heavy Strike</span>
+              <span className="text-[#a39b93]">Heavy Punch</span>
               <span className="text-right font-mono text-[#f2ece4]">K / X / Heavy Pad</span>
 
               <span className="text-[#a39b93]">Jump</span>
               <span className="text-right font-mono text-[#f2ece4]">Space / Jump Pad</span>
 
-              <span className="text-[#a39b93]">Special Break</span>
-              <span className="text-right font-mono text-[#f2ece4]">L / C / Shift / Spec</span>
+              <span className="text-[#a39b93]">Smoke / Heal (Tap or Hold)</span>
+              <span className="text-right font-mono text-[#f2ece4]">H / E / Cigarette Icon</span>
 
               <span className="text-[#a39b93]">Pause</span>
               <span className="text-right font-mono text-[#f2ece4]">Esc / P</span>
@@ -219,18 +294,25 @@ export function MenuModal({
                 {screen === GameScreenState.Paused ? 'Restart Stage' : 'Play Again'}
               </button>
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
                   onClick={() => onChangeSubView('controls')}
-                  className="min-h-[44px] px-4 py-2 bg-[#201c26] hover:bg-[#2b2633] border border-[#f2ece4]/12 text-[#f2ece4] text-sm font-medium rounded-md transition-colors cursor-pointer"
+                  className="min-h-[44px] px-3 py-2 bg-[#201c26] hover:bg-[#2b2633] border border-[#f2ece4]/12 text-[#f2ece4] text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap"
                 >
                   Controls
                 </button>
                 <button
                   type="button"
+                  onClick={() => onChangeSubView('cheats')}
+                  className="min-h-[44px] px-3 py-2 bg-[#201c26] hover:bg-[#2b2633] border border-[#f2ece4]/12 text-[#f2ece4] text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Cheats
+                </button>
+                <button
+                  type="button"
                   onClick={() => onChangeSubView('settings')}
-                  className="min-h-[44px] px-4 py-2 bg-[#201c26] hover:bg-[#2b2633] border border-[#f2ece4]/12 text-[#f2ece4] text-sm font-medium rounded-md transition-colors cursor-pointer"
+                  className="min-h-[44px] px-3 py-2 bg-[#201c26] hover:bg-[#2b2633] border border-[#f2ece4]/12 text-[#f2ece4] text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap"
                 >
                   Settings
                 </button>

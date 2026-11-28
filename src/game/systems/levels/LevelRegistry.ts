@@ -4,13 +4,13 @@ import { LevelDefinition } from './LevelTypes';
 
 /**
  * Extensible LevelRegistry holding stage configurations:
- * 1. `confessions_alley`: Main continuous stage opening outside Confessions,
- *    scrolling right across the Back Alley past the fenced Basketball Court
- *    (with an enterable torn break in the chain-link fence), then descending
- *    down and to the right into the neon-lit lower downtown street finale.
+ * 1. `confessions_alley`: One continuous seamlessly stitched graphic-novel stage
+ *    opening outside Confessions (2.5D), scrolling through the Back Alley past the
+ *    torn chain-link fence break into the Basketball Court mini-game, descending
+ *    down-and-right into the lower neon strip, and transitioning into a signature
+ *    flat 2D side-view showdown outside The Velvet Lounge entrance.
  * 2. `basketball_court_minigame`: Standalone street basketball court mini-game
- *    entered through the break in the chain-link fence, featuring full court
- *    basketball mechanics, 4 court punks, and the Knife Punk ball-puncture ambush.
+ *    entered through the break in the chain-link fence.
  */
 export class LevelRegistry {
   private levels = new Map<string, LevelDefinition>();
@@ -40,20 +40,12 @@ export class LevelRegistry {
 function createConfessionsAlleyStage(): LevelDefinition {
   return {
     id: 'confessions_alley',
-    title: 'Confessions Alley',
-    subtitle: 'Outside Confessions, Fenced Court & Lower Street Descent',
-    worldWidth: 6400,
+    title: 'Confessions to Velvet Lounge',
+    subtitle: 'Confessions Alley, Fenced Court & The Velvet Lounge',
+    worldWidth: 7680,
     worldHeight: 980,
-    /** Fallback Z bounds; exact back-wall & downhill contour is defined by floorProfile */
     floorZMin: 458,
     floorZMax: 702,
-    /**
-     * Pixel-calibrated walkable floor profile matching:
-     * - Confessions doorway & courtyard (x=0..1280)
-     * - Loading dock, Overpass & Cross-Street flat back alley (x=1280..4280)
-     * - Chain-link fenced stretch with torn break opening upward into the court (x=4536..4714)
-     * - Down-and-right downhill slope into the lower neon downtown street (x=5120..6400)
-     */
     floorProfile: [
       { x: 0, zMin: 634, zMax: 702 },
       { x: 430, zMin: 626, zMax: 702 },
@@ -69,11 +61,25 @@ function createConfessionsAlleyStage(): LevelDefinition {
       { x: 4714, zMin: 458, zMax: 702 },
       { x: 4718, zMin: 528, zMax: 702 },
       { x: 5120, zMin: 528, zMax: 720 },
-      { x: 5240, zMin: 576, zMax: 745 },
+      { x: 5240, zMin: 576, zMax: 748 },
       { x: 5450, zMin: 635, zMax: 842 },
       { x: 5700, zMin: 748, zMax: 956 },
       { x: 5950, zMin: 788, zMax: 964 },
-      { x: 6400, zMin: 812, zMax: 966 },
+      { x: 6340, zMin: 816, zMax: 964 },
+      { x: 6480, zMin: 868, zMax: 964 },
+      { x: 7680, zMin: 868, zMax: 964 },
+    ],
+    /**
+     * Signature 2.5D -> 2D scene switch as Richard steps onto the flat front sidewalk
+     * outside The Velvet Lounge entrance.
+     */
+    perspectiveZones: [
+      {
+        minX: 6480,
+        maxX: 7680,
+        mode: '2d',
+        laneZ: 904,
+      },
     ],
     obstacles: [
       {
@@ -132,6 +138,14 @@ function createConfessionsAlleyStage(): LevelDefinition {
         minZ: 540,
         maxZ: 586,
       },
+      {
+        id: 'obs_velvet_trashcan',
+        label: 'Velvet Lounge Trash Can',
+        minX: 7548,
+        maxX: 7680,
+        minZ: 850,
+        maxZ: 960,
+      },
     ],
     portals: [
       {
@@ -153,51 +167,55 @@ function createConfessionsAlleyStage(): LevelDefinition {
       y: 0,
       z: 668,
     },
+    /**
+     * Six seamless, non-overlapping opaque 1280px slices cut from the unified
+     * color-harmonized master panorama (zero overdraw, zero visible seams).
+     */
     backgroundPanels: [
       {
-        id: 'panel_confessions_club',
-        assetId: STAGE_ASSET_IDS.confessionsExterior,
+        id: 'panel_master_0',
+        assetId: STAGE_ASSET_IDS.masterTile0,
         worldX: 0,
         worldY: 0,
         width: 1280,
         height: 720,
       },
       {
-        id: 'panel_alley_loading_dock',
-        assetId: STAGE_ASSET_IDS.alleyStretchOne,
-        worldX: 1024,
+        id: 'panel_master_1',
+        assetId: STAGE_ASSET_IDS.masterTile1,
+        worldX: 1280,
         worldY: 0,
         width: 1280,
         height: 720,
       },
       {
-        id: 'panel_alley_overpass',
-        assetId: STAGE_ASSET_IDS.alleyStretchTwo,
-        worldX: 2048,
+        id: 'panel_master_2',
+        assetId: STAGE_ASSET_IDS.masterTile2,
+        worldX: 2560,
         worldY: 0,
         width: 1280,
         height: 720,
       },
       {
-        id: 'panel_alley_cross_street',
-        assetId: STAGE_ASSET_IDS.alleyStretchThree,
-        worldX: 3072,
-        worldY: 0,
-        width: 1280,
-        height: 720,
-      },
-      {
-        id: 'panel_alley_fence_descent',
-        assetId: STAGE_ASSET_IDS.alleyFenceDescent,
-        worldX: 4096,
+        id: 'panel_master_3',
+        assetId: STAGE_ASSET_IDS.masterTile3,
+        worldX: 3840,
         worldY: 0,
         width: 1280,
         height: 980,
       },
       {
-        id: 'panel_alley_lower_street',
-        assetId: STAGE_ASSET_IDS.alleyLowerStreet,
+        id: 'panel_master_4',
+        assetId: STAGE_ASSET_IDS.masterTile4,
         worldX: 5120,
+        worldY: 0,
+        width: 1280,
+        height: 980,
+      },
+      {
+        id: 'panel_master_5',
+        assetId: STAGE_ASSET_IDS.masterTile5,
+        worldX: 6400,
         worldY: 0,
         width: 1280,
         height: 980,
@@ -222,7 +240,7 @@ function createConfessionsAlleyStage(): LevelDefinition {
       {
         id: 'zone_underpass',
         label: 'Back Alley · Overpass',
-        triggerX: 2560,
+        triggerX: 2580,
         cameraLockMinX: 2220,
         cameraLockMaxX: 3500,
         cameraLockY: 0,
@@ -237,7 +255,7 @@ function createConfessionsAlleyStage(): LevelDefinition {
       {
         id: 'zone_cross_street',
         label: 'Back Alley · Cross-Street',
-        triggerX: 3560,
+        triggerX: 3580,
         cameraLockMinX: 3072,
         cameraLockMaxX: 4352,
         cameraLockY: 0,
@@ -251,21 +269,35 @@ function createConfessionsAlleyStage(): LevelDefinition {
       },
       {
         id: 'zone_lower_street',
-        label: 'Lower Alley · Neon Strip',
+        label: 'Lower Alley · Neon Descent',
         triggerX: 5520,
         cameraLockMinX: 5120,
         cameraLockMaxX: 6400,
         cameraLockY: 260,
         waves: [
           [
-            { archetypeId: 'the_girl', x: 6220, z: 845, facing: -1 },
-            { archetypeId: 'the_junkie', x: 6290, z: 910, facing: -1 },
-            { archetypeId: 'knife_punk', x: 5260, z: 745, facing: 1 },
+            { archetypeId: 'the_girl', x: 6180, z: 845, facing: -1 },
+            { archetypeId: 'the_junkie', x: 6280, z: 910, facing: -1 },
+          ],
+        ],
+      },
+      {
+        id: 'zone_velvet_lounge',
+        label: 'The Velvet Lounge · 2D Showdown',
+        triggerX: 6840,
+        cameraLockMinX: 6400,
+        cameraLockMaxX: 7680,
+        cameraLockY: 260,
+        waves: [
+          [
+            { archetypeId: 'the_girl', x: 7440, z: 904, facing: -1 },
+            { archetypeId: 'the_junkie', x: 6520, z: 904, facing: 1 },
+            { archetypeId: 'knife_punk', x: 7510, z: 904, facing: -1 },
           ],
         ],
       },
     ],
-    stageExitX: 6260,
+    stageExitX: 7160,
   };
 }
 

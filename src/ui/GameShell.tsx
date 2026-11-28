@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import { GameEngine } from '../game/core/GameEngine';
 import { GameScreenState, TouchControlsMode } from '../game/core/types';
+import { InputAction } from '../game/systems/input/InputTypes';
 import { MenuStateSnapshot } from '../game/systems/menus/MenuSystem';
 import { HudOverlay } from './HudOverlay';
 import { MenuModal, ModalSubView } from './MenuModal';
@@ -85,23 +86,41 @@ export function GameShell() {
       }
     };
 
-    const handleEscapeSubModal = (e: KeyboardEvent) => {
+    const handleKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Escape' && modalSubView !== 'main') {
         setModalSubView('main');
+        return;
+      }
+      if (
+        menuState.screen === GameScreenState.Title &&
+        modalSubView === 'main' &&
+        (e.code === 'Enter' || e.code === 'Space')
+      ) {
+        e.preventDefault();
+        engine.unlockTitleAmbience();
+        engine.startGame();
+      }
+    };
+
+    const handleFirstTitleGesture = () => {
+      if (menuState.screen === GameScreenState.Title) {
+        engine.unlockTitleAmbience();
       }
     };
 
     window.addEventListener('resize', handleViewportChange);
     window.addEventListener('orientationchange', handleViewportChange);
-    window.addEventListener('keydown', handleEscapeSubModal);
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('pointerdown', handleFirstTitleGesture);
 
     return () => {
       unsubscribe();
       window.removeEventListener('resize', handleViewportChange);
       window.removeEventListener('orientationchange', handleViewportChange);
-      window.removeEventListener('keydown', handleEscapeSubModal);
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('pointerdown', handleFirstTitleGesture);
     };
-  }, [engine, modalSubView]);
+  }, [engine, modalSubView, menuState.screen]);
 
   useEffect(() => {
     return () => {
@@ -122,9 +141,13 @@ export function GameShell() {
 
         {menuState.screen === GameScreenState.Title && (
           <TitleScreen
+            muted={menuState.settings.muted}
             onStart={() => engine.startGame()}
             onOpenControls={() => setModalSubView('controls')}
+            onOpenCheats={() => setModalSubView('cheats')}
             onOpenSettings={() => setModalSubView('settings')}
+            onToggleMute={() => engine.toggleMute()}
+            onUnlockAudio={() => engine.unlockTitleAmbience()}
           />
         )}
 
@@ -132,6 +155,10 @@ export function GameShell() {
           <HudOverlay
             hud={menuState.hud}
             muted={menuState.settings.muted}
+            showTouchControls={showTouchControls}
+            onHealPressChange={(pressed) =>
+              engine.input.touch.setActionState(InputAction.Heal, pressed)
+            }
             onToggleMute={() => engine.toggleMute()}
             onPause={() => engine.pauseGame()}
           />
@@ -140,6 +167,9 @@ export function GameShell() {
         <TouchControlsOverlay
           touchSource={engine.input.touch}
           visible={showTouchControls}
+          cigarettes={menuState.hud.cigarettes}
+          isSmoking={menuState.hud.isSmoking}
+          smokeHoldProgress={menuState.hud.smokeHoldProgress}
         />
 
         <MenuModal

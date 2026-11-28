@@ -8,6 +8,13 @@ import {
 
 const SETTINGS_STORAGE_KEY = 'confessions_game_settings_v2';
 
+const DEFAULT_CHEATS = {
+  invulnerability: false,
+  infiniteAmmo: false,
+  oneHitKill: false,
+  doubleSpeed: false,
+};
+
 const DEFAULT_SETTINGS: GameSettings = {
   muted: false,
   masterVolume: 0.75,
@@ -15,6 +22,7 @@ const DEFAULT_SETTINGS: GameSettings = {
   musicVolume: 0.6,
   touchControlsMode: TouchControlsMode.Auto,
   showStageGuides: false,
+  cheats: { ...DEFAULT_CHEATS },
 };
 
 export type MenuSubscriber = (state: MenuStateSnapshot) => void;
@@ -51,6 +59,16 @@ export class MenuSystem {
       playerMaxHp: 100,
       playerFocus: 100,
       playerMaxFocus: 100,
+      enemyTargetName: null,
+      enemyTargetHp: 0,
+      enemyTargetMaxHp: 100,
+      cigarettes: 5,
+      maxCigarettes: 5,
+      isSmoking: false,
+      smokeHoldProgress: 0,
+      isBreatherBeat: false,
+      breatherMessage: null,
+      perspectiveMode: '2.5d',
       comboCount: 0,
       score: 0,
       activeEnemyCount: 0,
@@ -72,13 +90,16 @@ export class MenuSystem {
   }
 
   getSettings(): GameSettings {
-    return { ...this.settings };
+    return {
+      ...this.settings,
+      cheats: { ...this.settings.cheats },
+    };
   }
 
   getSnapshot(): MenuStateSnapshot {
     return {
       screen: this.screen,
-      settings: { ...this.settings },
+      settings: this.getSettings(),
       hud: { ...this.hud },
     };
   }
@@ -101,7 +122,13 @@ export class MenuSystem {
   }
 
   updateSettings(patch: Partial<GameSettings>): void {
-    this.settings = { ...this.settings, ...patch };
+    this.settings = {
+      ...this.settings,
+      ...patch,
+      cheats: patch.cheats
+        ? { ...this.settings.cheats, ...patch.cheats }
+        : { ...this.settings.cheats },
+    };
     this.persistSettings();
     this.bus.emit('ui:settingsChange', { settings: this.getSettings() });
     this.notify();
@@ -112,6 +139,9 @@ export class MenuSystem {
       this.hud.playerHp !== nextHud.playerHp ||
       this.hud.playerMaxHp !== nextHud.playerMaxHp ||
       Math.floor(this.hud.playerFocus) !== Math.floor(nextHud.playerFocus) ||
+      this.hud.enemyTargetName !== nextHud.enemyTargetName ||
+      this.hud.enemyTargetHp !== nextHud.enemyTargetHp ||
+      this.hud.enemyTargetMaxHp !== nextHud.enemyTargetMaxHp ||
       this.hud.comboCount !== nextHud.comboCount ||
       this.hud.score !== nextHud.score ||
       this.hud.zoneLabel !== nextHud.zoneLabel ||
@@ -119,6 +149,13 @@ export class MenuSystem {
       this.hud.stageTitle !== nextHud.stageTitle ||
       this.hud.activeEnemyCount !== nextHud.activeEnemyCount ||
       this.hud.showAdvanceCue !== nextHud.showAdvanceCue ||
+      this.hud.cigarettes !== nextHud.cigarettes ||
+      this.hud.isSmoking !== nextHud.isSmoking ||
+      Math.round(this.hud.smokeHoldProgress * 20) !==
+        Math.round(nextHud.smokeHoldProgress * 20) ||
+      this.hud.isBreatherBeat !== nextHud.isBreatherBeat ||
+      this.hud.breatherMessage !== nextHud.breatherMessage ||
+      this.hud.perspectiveMode !== nextHud.perspectiveMode ||
       this.hud.screen !== nextHud.screen;
 
     this.hud = { ...nextHud };
@@ -136,17 +173,23 @@ export class MenuSystem {
   }
 
   private loadSettings(): GameSettings {
-    if (typeof window === 'undefined') return { ...DEFAULT_SETTINGS };
+    if (typeof window === 'undefined') {
+      return { ...DEFAULT_SETTINGS, cheats: { ...DEFAULT_CHEATS } };
+    }
     try {
       const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
-      if (!raw) return { ...DEFAULT_SETTINGS };
+      if (!raw) return { ...DEFAULT_SETTINGS, cheats: { ...DEFAULT_CHEATS } };
       const parsed = JSON.parse(raw) as Partial<GameSettings>;
       return {
         ...DEFAULT_SETTINGS,
         ...parsed,
+        cheats: {
+          ...DEFAULT_CHEATS,
+          ...(parsed.cheats ?? {}),
+        },
       };
     } catch {
-      return { ...DEFAULT_SETTINGS };
+      return { ...DEFAULT_SETTINGS, cheats: { ...DEFAULT_CHEATS } };
     }
   }
 

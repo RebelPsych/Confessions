@@ -15,6 +15,38 @@ import {
 import { Camera25D } from './Camera25D';
 import { ParticlePool } from './ParticlePool';
 
+export interface SmokeEmberRenderView {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  intensity: number;
+  isLighting: boolean;
+}
+
+export interface OpeningTitleRenderView {
+  active: boolean;
+  elapsed: number;
+  neonPower: number;
+  bgReveal: number;
+  rainIntensity: number;
+}
+
+export interface WallLeanRenderView {
+  active: boolean;
+  assetId: string;
+  position: { x: number; y: number; z: number };
+  scale: number;
+  frameA: number;
+  frameB: number;
+  blend: number;
+  emberAtMouth: boolean;
+  emberProgress: number;
+  emberIntensity: number;
+  exhaleProgress: number;
+  loopTime: number;
+}
+
 export interface RenderFrameContext {
   level: LevelDefinition;
   camera: Camera25D;
@@ -23,6 +55,10 @@ export interface RenderFrameContext {
   particles: ParticlePool;
   raccoon: RaccoonRenderView;
   basketball: BasketballRenderView;
+  smokeEmber: SmokeEmberRenderView;
+  wallLean: WallLeanRenderView;
+  openingTitle: OpeningTitleRenderView;
+  perspective2DBlend: number;
   portalFadeAlpha: number;
   showStageGuides: boolean;
   isTitleBackdrop: boolean;
@@ -107,6 +143,17 @@ export class RenderPipeline {
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'low';
 
+    // 0. Cinematic Opening Title Screen path:
+    //    Dark rainy night -> flickering pink Confessions sign -> background fade-in ->
+    //    Richard leaning against the brick wall by the LIVE MUSIC poster smoking in the rain.
+    if (frame.isTitleBackdrop && frame.openingTitle.active) {
+      this.drawOpeningTitleScene(ctx, frame, W, H);
+      if (!this.isMobilePerfMode) {
+        this.drawVignette(ctx, W, H);
+      }
+      return;
+    }
+
     // 1. Illustrated sequential side-scrolling stage panels (Confessions -> Back Alley -> Court)
     const hasIllustratedStage = this.drawBackgroundPanels(
       ctx,
@@ -189,7 +236,11 @@ export class RenderPipeline {
           this.drawBasketball(ctx, frame.basketball, frame.camera);
           ballDrawn = true;
         }
-        this.drawEntity(ctx, entity, frame.camera, frame.showStageGuides);
+        if (entity.kind === EntityKind.Player && frame.wallLean.active) {
+          this.drawWallLeaningRichard(ctx, frame.wallLean, frame.camera, 1);
+        } else {
+          this.drawEntity(ctx, entity, frame.camera, frame.showStageGuides);
+        }
       }
       if (!raccoonDrawn) {
         this.drawRaccoon(ctx, frame.raccoon, frame.camera);
@@ -207,7 +258,10 @@ export class RenderPipeline {
         this.drawHoopSwishOverlay(ctx, frame.basketball, frame.camera);
       }
 
-      // 6. Pooled particles & comic floating callouts
+      // 6. Pooled particles, cigarette ember/lighter glow & comic floating callouts
+      if (frame.smokeEmber.active) {
+        this.drawSmokeEmberGlow(ctx, frame.smokeEmber, frame.camera);
+      }
       this.drawParticles(ctx, frame.particles, frame.camera);
       this.drawFloatingCallouts(ctx, frame.basketball, frame.camera);
 
@@ -220,6 +274,11 @@ export class RenderPipeline {
     // 8. Subtle cached editorial vignette framing (skipped on mobile to avoid full-screen alpha overdraw)
     if (!this.isMobilePerfMode) {
       this.drawVignette(ctx, W, H);
+    }
+
+    // 8b. Signature 2.5D -> 2D scene subtle cinematic letterbox framing (Velvet Lounge)
+    if (!frame.isTitleBackdrop && frame.perspective2DBlend > 0.02) {
+      this.drawPerspective2DFrame(ctx, W, H, frame.perspective2DBlend);
     }
 
     // 9. Smooth portal transition curtain when entering/exiting the Basketball Court mini-game
@@ -1201,6 +1260,370 @@ export class RenderPipeline {
       ctx.arc(pos.x, pos.y, p.size * (0.5 + alpha * 0.5), 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.restore();
+  }
+
+  private drawSmokeEmberGlow(
+    ctx: CanvasRenderingContext2D,
+    ember: SmokeEmberRenderView,
+    camera: Camera25D
+  ): void {
+    const pos = camera.worldToScreen(ember.x, ember.y, ember.z);
+    const radius = ember.isLighting ? 34 : 18 + ember.intensity * 6;
+
+    ctx.save();
+    const grad = ctx.createRadialGradient(pos.x, pos.y, 1, pos.x, pos.y, radius);
+    if (ember.isLighting) {
+      grad.addColorStop(0, 'rgba(255, 240, 175, 0.92)');
+      grad.addColorStop(0.35, 'rgba(255, 162, 54, 0.52)');
+      grad.addColorStop(1, 'rgba(255, 92, 24, 0)');
+    } else {
+      grad.addColorStop(0, `rgba(255, 196, 110, ${0.88 * ember.intensity})`);
+      grad.addColorStop(0.32, `rgba(255, 76, 36, ${0.58 * ember.intensity})`);
+      grad.addColorStop(1, 'rgba(220, 40, 20, 0)');
+    }
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp hot cherry core pinpoint
+    ctx.fillStyle = ember.isLighting ? '#fff4cc' : '#ff6838';
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, ember.isLighting ? 3.2 : 2.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private drawPerspective2DFrame(
+    ctx: CanvasRenderingContext2D,
+    W: number,
+    H: number,
+    blend: number
+  ): void {
+    const barH = Math.round(18 * blend);
+    if (barH <= 0) return;
+    ctx.save();
+    ctx.fillStyle = `rgba(8, 7, 11, ${0.78 * blend})`;
+    ctx.fillRect(0, 0, W, barH);
+    ctx.fillRect(0, H - barH, W, barH);
+    ctx.restore();
+  }
+
+  /**
+   * Opening Title Sequence:
+   * 1. Pitch-dark midnight blue rainy street
+   * 2. Neon pink "Confessions" sign flickers into view on the left
+   * 3. Background (awning, rusted metal door with viewing slot, LIVE MUSIC brick wall) fades in
+   * 4. Richard leans against the brick wall with the LIVE MUSIC poster smoothly smoking a cigarette
+   * 5. Rain patters continuously in front of the neon sign and alley
+   */
+  private drawOpeningTitleScene(
+    ctx: CanvasRenderingContext2D,
+    frame: RenderFrameContext,
+    W: number,
+    H: number
+  ): void {
+    const title = frame.openingTitle;
+    const panels = frame.level.backgroundPanels ?? [];
+    const firstPanel = panels[0];
+    const firstAsset = firstPanel ? this.assets.getImage(firstPanel.assetId) : undefined;
+
+    // Base midnight darkness
+    ctx.fillStyle = '#06070d';
+    ctx.fillRect(0, 0, W, H);
+
+    // 1. Background fade-in (Confessions alley exterior)
+    if (firstAsset && title.bgReveal > 0.005) {
+      ctx.save();
+      ctx.globalAlpha = title.bgReveal;
+      ctx.drawImage(firstAsset.image, 0, 0, W, H);
+      ctx.restore();
+    }
+
+    // 2. Flickering Neon Pink "Confessions" sign on the left side (visible even before bgReveal)
+    if (firstAsset && title.neonPower > 0.02) {
+      ctx.save();
+      // Feather-clipped region around the neon pink Confessions sign so it illuminates out of darkness
+      ctx.beginPath();
+      ctx.ellipse(264, 146, 224, 108, -0.05, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.globalAlpha = Math.max(title.bgReveal, title.neonPower);
+      ctx.drawImage(firstAsset.image, 0, 0, W, H);
+      ctx.restore();
+
+      // Atmospheric neon magenta halo casting soft pink glow into the dark blue rain
+      ctx.save();
+      const glow = ctx.createRadialGradient(264, 148, 22, 264, 168, 290);
+      glow.addColorStop(0, `rgba(255, 70, 210, ${0.24 * title.neonPower})`);
+      glow.addColorStop(0.55, `rgba(218, 42, 180, ${0.1 * title.neonPower})`);
+      glow.addColorStop(1, 'rgba(180, 20, 140, 0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(0, 0, 620, 440);
+      ctx.restore();
+    }
+
+    // 3. Richard leaning casually against the brick wall beside the LIVE MUSIC poster, smoking
+    if (frame.wallLean.active && title.bgReveal > 0.04) {
+      this.drawWallLeaningRichard(ctx, frame.wallLean, frame.camera, title.bgReveal);
+    }
+
+    // 4. Pattering night rain falling in front of the neon sign & street
+    if (title.rainIntensity > 0.01) {
+      this.drawTitleRain(ctx, W, H, title.elapsed, title.rainIntensity, title.neonPower);
+    }
+  }
+
+  /**
+   * Renders Richard leaning back against the brick wall (one foot braced on the wall,
+   * one hand in pocket) with smooth frame crossfading for his arm raising/lowering,
+   * fiery cherry ember glow, and silky curling smoke ribbons.
+   */
+  private drawWallLeaningRichard(
+    ctx: CanvasRenderingContext2D,
+    lean: WallLeanRenderView,
+    camera: Camera25D,
+    alpha: number
+  ): void {
+    const asset = this.assets.getImage(lean.assetId);
+    const pos = camera.worldToScreen(lean.position.x, lean.position.y, lean.position.z);
+
+    // Grounded contact shadow at his planted front boot & wall base
+    ctx.save();
+    ctx.globalAlpha = alpha * 0.62;
+    ctx.fillStyle = '#05040a';
+    ctx.beginPath();
+    ctx.ellipse(pos.x - 4, pos.y + 1, 56, 15, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    if (asset && asset.frames.length > 0) {
+      const img = asset.image;
+      const pivotX = asset.meta.pivotX ?? 0.5;
+      const pivotY = asset.meta.pivotY ?? 1.0;
+      const totalScale = lean.scale * (asset.renderScale || 1);
+
+      const drawFrame = (frameIdx: number, frameAlpha: number) => {
+        if (frameAlpha <= 0.005) return;
+        const rect = asset.frames[Math.max(0, Math.min(frameIdx, asset.frames.length - 1))];
+        ctx.save();
+        ctx.globalAlpha = alpha * frameAlpha;
+        ctx.translate(Math.round(pos.x), Math.round(pos.y));
+        ctx.scale(totalScale, totalScale);
+        ctx.drawImage(
+          img,
+          rect.x,
+          rect.y,
+          rect.width,
+          rect.height,
+          -rect.width * pivotX,
+          -rect.height * pivotY,
+          rect.width,
+          rect.height
+        );
+        ctx.restore();
+      };
+
+      if (lean.blend <= 0.01 || lean.frameA === lean.frameB) {
+        drawFrame(lean.frameA, 1);
+      } else {
+        // Crossfade between adjacent frames so Richard's arm raises & lowers smoothly
+        drawFrame(lean.frameA, 1 - lean.blend);
+        drawFrame(lean.frameB, lean.blend);
+      }
+    }
+
+    // Cigarette cherry tip smoothly interpolates from lowered fingers up to lips during drag
+    const handTipX = pos.x + 42;
+    const handTipY = pos.y - 116;
+    const mouthTipX = pos.x + 22;
+    const mouthTipY = pos.y - 201;
+    const tipX = handTipX + (mouthTipX - handTipX) * lean.emberProgress;
+    const tipY = handTipY + (mouthTipY - handTipY) * lean.emberProgress;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+
+    // Warm fiery ember glow (brightens dramatically on inhale to light his jaw/fedora brim)
+    const emberR = lean.emberAtMouth ? 26 : 13 + lean.emberIntensity * 5;
+    const emberGrad = ctx.createRadialGradient(tipX, tipY, 1, tipX, tipY, emberR);
+    emberGrad.addColorStop(0, `rgba(255, 224, 148, ${0.9 * lean.emberIntensity})`);
+    emberGrad.addColorStop(0.32, `rgba(255, 82, 34, ${0.58 * lean.emberIntensity})`);
+    emberGrad.addColorStop(1, 'rgba(220, 38, 18, 0)');
+    ctx.fillStyle = emberGrad;
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, emberR, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#ff6b35';
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, lean.emberAtMouth ? 2.8 : 2.0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Smooth continuous curling wisp rising from the lit cigarette tip
+    this.drawSmoothSmokeCurl(ctx, tipX, tipY - 3, lean.loopTime, 0.36 * alpha, 1.0);
+
+    // Rich billowing smooth smoke ribbon curling up & right during his unhurried exhale
+    if (lean.exhaleProgress > 0.01) {
+      const exhaleFade =
+        lean.exhaleProgress < 0.2
+          ? lean.exhaleProgress / 0.2
+          : Math.max(0, 1 - (lean.exhaleProgress - 0.55) / 0.45);
+      const exOriginX = mouthTipX + 8;
+      const exOriginY = mouthTipY - 4;
+      this.drawSmoothExhalePlume(
+        ctx,
+        exOriginX,
+        exOriginY,
+        lean.exhaleProgress,
+        lean.loopTime,
+        exhaleFade * 0.62 * alpha
+      );
+    }
+
+    ctx.restore();
+  }
+
+  private drawSmoothSmokeCurl(
+    ctx: CanvasRenderingContext2D,
+    originX: number,
+    originY: number,
+    time: number,
+    opacity: number,
+    scale: number
+  ): void {
+    if (opacity <= 0.01) return;
+    ctx.save();
+    for (let strand = 0; strand < 2; strand++) {
+      const phase = time * 1.4 + strand * 2.1;
+      const h = (58 + strand * 16) * scale;
+      const sway1 = Math.sin(phase) * 11 * scale;
+      const sway2 = Math.cos(phase * 0.85 + 0.9) * 18 * scale;
+      const driftX = (14 + strand * 6) * scale;
+
+      const grad = ctx.createLinearGradient(originX, originY, originX + driftX, originY - h);
+      grad.addColorStop(0, `rgba(222, 224, 240, ${opacity * (strand === 0 ? 0.65 : 0.42)})`);
+      grad.addColorStop(0.55, `rgba(218, 206, 232, ${opacity * 0.36})`);
+      grad.addColorStop(1, 'rgba(200, 198, 224, 0)');
+
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = (strand === 0 ? 3.2 : 5.2) * scale;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(originX, originY);
+      ctx.bezierCurveTo(
+        originX + sway1,
+        originY - h * 0.34,
+        originX + driftX * 0.6 + sway2,
+        originY - h * 0.72,
+        originX + driftX + sway1 * 0.8,
+        originY - h
+      );
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawSmoothExhalePlume(
+    ctx: CanvasRenderingContext2D,
+    originX: number,
+    originY: number,
+    progress: number,
+    time: number,
+    opacity: number
+  ): void {
+    if (opacity <= 0.01) return;
+    const reach = 26 + progress * 86;
+    const rise = 24 + progress * 92;
+
+    ctx.save();
+    // Soft translucent curling smoke ribbon
+    for (let layer = 0; layer < 3; layer++) {
+      const w = (5 + layer * 4.5) * (0.65 + progress * 0.7);
+      const sway = Math.sin(time * 2.1 + layer * 1.3) * (10 + layer * 5);
+      const grad = ctx.createLinearGradient(
+        originX,
+        originY,
+        originX + reach,
+        originY - rise
+      );
+      grad.addColorStop(0, `rgba(232, 232, 245, ${opacity * (0.72 - layer * 0.18)})`);
+      grad.addColorStop(0.55, `rgba(226, 204, 236, ${opacity * (0.48 - layer * 0.12)})`);
+      grad.addColorStop(1, 'rgba(195, 198, 226, 0)');
+
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = w;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(originX, originY);
+      ctx.bezierCurveTo(
+        originX + reach * 0.38,
+        originY - rise * 0.18 + sway * 0.4,
+        originX + reach * 0.68 + sway,
+        originY - rise * 0.68,
+        originX + reach + sway * 0.5,
+        originY - rise
+      );
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawTitleRain(
+    ctx: CanvasRenderingContext2D,
+    W: number,
+    H: number,
+    elapsed: number,
+    intensity: number,
+    neonPower: number
+  ): void {
+    const dropCount = this.isMobilePerfMode ? 78 : 135;
+    ctx.save();
+    ctx.lineCap = 'round';
+
+    for (let i = 0; i < dropCount; i++) {
+      // Deterministic hash per drop so zero per-frame array allocations
+      const h1 = ((i * 73856093) ^ (i * 19349663)) >>> 0;
+      const h2 = ((i * 83492791) ^ 0x9e3779b9) >>> 0;
+      const isForeground = i % 3 === 0;
+      const speedY = isForeground ? 920 + (h1 % 220) : 640 + (h1 % 180);
+      const speedX = -speedY * 0.16;
+      const len = isForeground ? 26 + (h2 % 14) : 16 + (h2 % 10);
+
+      const startX = (h1 % (W + 220)) - 40;
+      const startY = h2 % (H + 140);
+      const x = ((startX + elapsed * speedX) % (W + 220) + (W + 220)) % (W + 220) - 40;
+      const y = ((startY + elapsed * speedY) % (H + 140) + (H + 140)) % (H + 140) - 60;
+
+      // Rain passing in front of the neon pink Confessions sign catches pink light
+      const nearSign = x > 30 && x < 510 && y > 20 && y < 380 && neonPower > 0.08;
+      const dropAlpha = (isForeground ? 0.34 : 0.18) * intensity;
+
+      ctx.strokeStyle = nearSign
+        ? `rgba(255, 165, 232, ${Math.min(0.62, dropAlpha * (1.25 + neonPower * 0.7))})`
+        : `rgba(176, 204, 242, ${dropAlpha})`;
+      ctx.lineWidth = isForeground ? 1.35 : 0.9;
+
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x - len * 0.16, y + len);
+      ctx.stroke();
+
+      // Subtle wet pavement splash rings in foreground
+      if (isForeground && y > 625 && y < 712) {
+        const splashPhase = ((y - 625) % 24) / 24;
+        const splashR = 2 + splashPhase * 7;
+        ctx.strokeStyle =
+          x < 520
+            ? `rgba(255, 132, 224, ${(1 - splashPhase) * 0.28 * intensity * Math.max(0.25, neonPower)})`
+            : `rgba(155, 190, 236, ${(1 - splashPhase) * 0.22 * intensity})`;
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.ellipse(x, y, splashR, splashR * 0.32, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
     ctx.restore();
   }
 

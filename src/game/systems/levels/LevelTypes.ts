@@ -1,4 +1,4 @@
-import { FacingDirection, Vec3 } from '../../core/types';
+import { FacingDirection, PerspectiveMode, Vec3 } from '../../core/types';
 import { EnemySpawnRequest } from '../enemies/EnemyTypes';
 
 export interface BackgroundPanelDefinition {
@@ -95,6 +95,14 @@ export interface StagePortalDefinition {
   requireUnlocked?: boolean;
 }
 
+export interface PerspectiveZoneDefinition {
+  minX: number;
+  maxX: number;
+  mode: PerspectiveMode;
+  /** Locked ground Z-plane used in crisp 2D side-view scenes (e.g. The Velvet Lounge facade) */
+  laneZ?: number;
+}
+
 export interface FloorBoundaryPoint {
   /** World X coordinate (sorted ascending) */
   x: number;
@@ -138,6 +146,8 @@ export interface LevelDefinition {
   basketballCourt?: BasketballCourtConfig;
   /** Optional enterable portals (e.g. break in chain-link fence into Basketball Court mini-game) */
   portals?: StagePortalDefinition[];
+  /** Optional 2.5D <-> 2D perspective scene switches (e.g. 2D Velvet Lounge entrance facade) */
+  perspectiveZones?: PerspectiveZoneDefinition[];
   playerSpawn: Vec3;
   /** Sequential side-scrolling & descending illustrated background panels */
   backgroundPanels?: BackgroundPanelDefinition[];

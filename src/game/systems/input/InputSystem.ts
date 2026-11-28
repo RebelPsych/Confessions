@@ -4,20 +4,20 @@ import { KeyboardSource } from './KeyboardSource';
 import { TouchSource } from './TouchSource';
 
 const ALL_ACTIONS: InputAction[] = [
-  InputAction.LightAttack,
+  InputAction.Kick,
   InputAction.HeavyAttack,
   InputAction.Jump,
-  InputAction.Special,
+  InputAction.Heal,
   InputAction.Pause,
   InputAction.Confirm,
 ];
 
 function createActionRecord(initial = false): Record<InputAction, boolean> {
   return {
-    [InputAction.LightAttack]: initial,
+    [InputAction.Kick]: initial,
     [InputAction.HeavyAttack]: initial,
     [InputAction.Jump]: initial,
-    [InputAction.Special]: initial,
+    [InputAction.Heal]: initial,
     [InputAction.Pause]: initial,
     [InputAction.Confirm]: initial,
   };
@@ -36,10 +36,10 @@ export class InputSystem {
   private currentHeld: Record<InputAction, boolean> = createActionRecord(false);
   private justPressed: Record<InputAction, boolean> = createActionRecord(false);
   private bufferedTimers: Record<InputAction, number> = {
-    [InputAction.LightAttack]: 0,
+    [InputAction.Kick]: 0,
     [InputAction.HeavyAttack]: 0,
     [InputAction.Jump]: 0,
-    [InputAction.Special]: 0,
+    [InputAction.Heal]: 0,
     [InputAction.Pause]: 0,
     [InputAction.Confirm]: 0,
   };
@@ -169,10 +169,10 @@ export class InputSystem {
     if (pad.buttons[12]?.pressed) z = -1;
     if (pad.buttons[13]?.pressed) z = 1;
 
-    actions[InputAction.LightAttack] = Boolean(pad.buttons[2]?.pressed);
+    actions[InputAction.Kick] = Boolean(pad.buttons[2]?.pressed);
     actions[InputAction.HeavyAttack] = Boolean(pad.buttons[3]?.pressed);
     actions[InputAction.Jump] = Boolean(pad.buttons[0]?.pressed);
-    actions[InputAction.Special] = Boolean(pad.buttons[1]?.pressed);
+    actions[InputAction.Heal] = Boolean(pad.buttons[1]?.pressed);
     actions[InputAction.Pause] = Boolean(pad.buttons[9]?.pressed);
     actions[InputAction.Confirm] = Boolean(pad.buttons[0]?.pressed || pad.buttons[9]?.pressed);
 

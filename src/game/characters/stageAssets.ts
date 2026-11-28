@@ -1,12 +1,12 @@
 import { AssetRegistry } from '../core/AssetRegistry';
 
 export const STAGE_ASSET_IDS = {
-  confessionsExterior: 'stage_confessions_exterior',
-  alleyStretchOne: 'stage_alley_stretch_1',
-  alleyStretchTwo: 'stage_alley_stretch_2',
-  alleyStretchThree: 'stage_alley_stretch_3',
-  alleyFenceDescent: 'stage_alley_fence_descent',
-  alleyLowerStreet: 'stage_alley_lower_street',
+  masterTile0: 'stage_master_tile_0',
+  masterTile1: 'stage_master_tile_1',
+  masterTile2: 'stage_master_tile_2',
+  masterTile3: 'stage_master_tile_3',
+  masterTile4: 'stage_master_tile_4',
+  masterTile5: 'stage_master_tile_5',
   alleyBasketballCourt: 'stage_alley_basketball_court',
   raccoonSheet: 'prop_raccoon_escape_sheet',
 } as const;
@@ -19,40 +19,41 @@ export const RACCOON_SPRITE_CONFIG = {
 } as const;
 
 /**
- * Registers the illustrated Confessions Club exterior, continuous stitched
- * side-scrolling & descending alley panels, standalone Basketball Court arena,
+ * Registers the unified, color-harmonized continuous panorama tiles
+ * (Confessions -> Loading Dock -> Overpass -> Cross-Street -> Fenced Court Descent ->
+ * Lower Street -> The Velvet Lounge Entrance), the standalone Basketball Court arena,
  * and the isolated 6-frame raccoon sheet.
  */
 export function registerStageAssets(assets: AssetRegistry): void {
   void assets.registerBatch([
     {
-      id: STAGE_ASSET_IDS.confessionsExterior,
-      src: '/assets/aistudio/file_00000000bdc481f58fe4bc67e98e5406_88d78c64.png',
+      id: STAGE_ASSET_IDS.masterTile0,
+      src: '/src/assets/images/stage_tile_0.jpg',
       category: 'environment',
     },
     {
-      id: STAGE_ASSET_IDS.alleyStretchOne,
-      src: '/src/assets/images/alley_panel_1_stitched.png',
+      id: STAGE_ASSET_IDS.masterTile1,
+      src: '/src/assets/images/stage_tile_1.jpg',
       category: 'environment',
     },
     {
-      id: STAGE_ASSET_IDS.alleyStretchTwo,
-      src: '/src/assets/images/alley_panel_2_stitched.png',
+      id: STAGE_ASSET_IDS.masterTile2,
+      src: '/src/assets/images/stage_tile_2.jpg',
       category: 'environment',
     },
     {
-      id: STAGE_ASSET_IDS.alleyStretchThree,
-      src: '/src/assets/images/alley_panel_3_stitched.png',
+      id: STAGE_ASSET_IDS.masterTile3,
+      src: '/src/assets/images/stage_tile_3.jpg',
       category: 'environment',
     },
     {
-      id: STAGE_ASSET_IDS.alleyFenceDescent,
-      src: '/src/assets/images/alley_panel_fence_stitched.png',
+      id: STAGE_ASSET_IDS.masterTile4,
+      src: '/src/assets/images/stage_tile_4.jpg',
       category: 'environment',
     },
     {
-      id: STAGE_ASSET_IDS.alleyLowerStreet,
-      src: '/src/assets/images/alley_panel_lower_stitched.png',
+      id: STAGE_ASSET_IDS.masterTile5,
+      src: '/src/assets/images/stage_tile_5.jpg',
       category: 'environment',
     },
     {

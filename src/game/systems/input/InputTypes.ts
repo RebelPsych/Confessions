@@ -1,8 +1,8 @@
 export enum InputAction {
-  LightAttack = 'light_attack',
+  Kick = 'kick',
   HeavyAttack = 'heavy_attack',
   Jump = 'jump',
-  Special = 'special',
+  Heal = 'heal',
   Pause = 'pause',
   Confirm = 'confirm',
 }
@@ -26,10 +26,10 @@ export interface KeyBindingMap {
   moveRight: string[];
   moveUp: string[];
   moveDown: string[];
-  lightAttack: string[];
+  kick: string[];
   heavyAttack: string[];
   jump: string[];
-  special: string[];
+  heal: string[];
   pause: string[];
   confirm: string[];
 }
@@ -39,10 +39,10 @@ export const DEFAULT_KEY_BINDINGS: KeyBindingMap = {
   moveRight: ['KeyD', 'ArrowRight'],
   moveUp: ['KeyW', 'ArrowUp'],
   moveDown: ['KeyS', 'ArrowDown'],
-  lightAttack: ['KeyJ', 'KeyZ'],
+  kick: ['KeyJ', 'KeyZ'],
   heavyAttack: ['KeyK', 'KeyX'],
   jump: ['Space'],
-  special: ['KeyL', 'KeyC', 'ShiftLeft'],
+  heal: ['KeyH', 'KeyE', 'KeyC', 'KeyL'],
   pause: ['Escape', 'KeyP'],
   confirm: ['Enter', 'Space'],
 };

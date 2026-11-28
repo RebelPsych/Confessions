@@ -86,14 +86,14 @@ export class KeyboardSource {
 
   isActionHeld(action: InputAction): boolean {
     switch (action) {
-      case InputAction.LightAttack:
-        return this.isAnyHeld(this.bindings.lightAttack);
+      case InputAction.Kick:
+        return this.isAnyHeld(this.bindings.kick);
       case InputAction.HeavyAttack:
         return this.isAnyHeld(this.bindings.heavyAttack);
       case InputAction.Jump:
         return this.isAnyHeld(this.bindings.jump);
-      case InputAction.Special:
-        return this.isAnyHeld(this.bindings.special);
+      case InputAction.Heal:
+        return this.isAnyHeld(this.bindings.heal);
       case InputAction.Pause:
         return this.isAnyHeld(this.bindings.pause);
       case InputAction.Confirm:

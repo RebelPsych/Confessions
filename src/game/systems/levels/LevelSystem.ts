@@ -1,7 +1,7 @@
 import { GAME_CONFIG } from '../../core/constants';
 import { GameEntity } from '../../core/Entity';
 import { EventBus } from '../../core/EventBus';
-import { EntityKind } from '../../core/types';
+import { EntityKind, PerspectiveMode } from '../../core/types';
 import { EnemySpawnRequest } from '../enemies/EnemyTypes';
 import { Camera25D } from '../rendering/Camera25D';
 import { LevelRegistry } from './LevelRegistry';
@@ -149,6 +149,23 @@ export class LevelSystem {
 
     const bounds = this.getFloorBoundsAt(x);
     return Math.max(0, Math.min(maxCamY, bounds.zMax - level.floorZMax));
+  }
+
+  /**
+   * Returns whether a world X coordinate is inside a flat 2D side-view scene
+   * (such as The Velvet Lounge entrance) or standard 2.5D brawler depth.
+   */
+  getPerspectiveModeAt(x: number): { mode: PerspectiveMode; laneZ?: number } {
+    const zones = this.activeLevel.perspectiveZones;
+    if (zones && zones.length > 0) {
+      for (let i = 0; i < zones.length; i++) {
+        const z = zones[i];
+        if (x >= z.minX && x <= z.maxX) {
+          return { mode: z.mode, laneZ: z.laneZ };
+        }
+      }
+    }
+    return { mode: '2.5d' };
   }
 
   /**
@@ -341,6 +358,18 @@ export class LevelSystem {
     }
 
     clampWorldAndWalls();
+
+    // Smoothly guide entities onto the crisp 2D sidewalk plane when inside a 2D scene
+    const perspective = this.getPerspectiveModeAt(entity.position.x);
+    if (perspective.mode === '2d' && perspective.laneZ !== undefined) {
+      const diff = perspective.laneZ - entity.position.z;
+      if (Math.abs(diff) <= 1.2) {
+        entity.position.z = perspective.laneZ;
+      } else {
+        entity.position.z += diff * 0.24;
+      }
+      entity.velocity.z = 0;
+    }
   }
 
   notifyEnemyDefeated(): void {
@@ -353,7 +382,8 @@ export class LevelSystem {
     player: GameEntity | null,
     entities: GameEntity[],
     camera: Camera25D,
-    callbacks: LevelUpdateCallbacks
+    callbacks: LevelUpdateCallbacks,
+    deferZoneTriggers = false
   ): void {
     if (!player || this.stageCleared) return;
 
@@ -362,33 +392,35 @@ export class LevelSystem {
 
     // Check encounter zone activation when no encounter is currently locked
     if (!this.activeZone) {
-      for (let i = 0; i < level.encounterZones.length; i++) {
-        const zone = level.encounterZones[i];
-        if (completedZones.has(zone.id)) continue;
+      if (!deferZoneTriggers) {
+        for (let i = 0; i < level.encounterZones.length; i++) {
+          const zone = level.encounterZones[i];
+          if (completedZones.has(zone.id)) continue;
 
-        if (player.position.x >= zone.triggerX) {
-          this.currentZoneLabel = zone.label;
-          this.bus.emit('level:zoneEntered', {
-            zoneId: zone.id,
-            label: zone.label,
-          });
-
-          if (zone.waves.length > 0) {
-            this.activeZone = zone;
-            this.activeWaveIndex = 0;
-            this.zoneDefeatCount = 0;
-            this.zoneAmbushTriggered = false;
-            camera.lock(zone.cameraLockMinX, zone.cameraLockMaxX, zone.cameraLockY);
-            this.bus.emit('camera:locked', {
+          if (player.position.x >= zone.triggerX) {
+            this.currentZoneLabel = zone.label;
+            this.bus.emit('level:zoneEntered', {
               zoneId: zone.id,
-              minX: zone.cameraLockMinX,
-              maxX: zone.cameraLockMaxX,
+              label: zone.label,
             });
-            callbacks.spawnEnemies(zone.waves[0]);
-          } else {
-            completedZones.add(zone.id);
+
+            if (zone.waves.length > 0) {
+              this.activeZone = zone;
+              this.activeWaveIndex = 0;
+              this.zoneDefeatCount = 0;
+              this.zoneAmbushTriggered = false;
+              camera.lock(zone.cameraLockMinX, zone.cameraLockMaxX, zone.cameraLockY);
+              this.bus.emit('camera:locked', {
+                zoneId: zone.id,
+                minX: zone.cameraLockMinX,
+                maxX: zone.cameraLockMaxX,
+              });
+              callbacks.spawnEnemies(zone.waves[0]);
+            } else {
+              completedZones.add(zone.id);
+            }
+            break;
           }
-          break;
         }
       }
     } else {

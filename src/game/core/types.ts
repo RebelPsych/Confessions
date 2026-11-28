@@ -62,6 +62,15 @@ export enum TouchControlsMode {
   Off = 'off',
 }
 
+export type PerspectiveMode = '2.5d' | '2d';
+
+export interface GameCheats {
+  invulnerability: boolean;
+  infiniteAmmo: boolean;
+  oneHitKill: boolean;
+  doubleSpeed: boolean;
+}
+
 export interface GameSettings {
   muted: boolean;
   masterVolume: number;
@@ -69,6 +78,7 @@ export interface GameSettings {
   musicVolume: number;
   touchControlsMode: TouchControlsMode;
   showStageGuides: boolean;
+  cheats: GameCheats;
 }
 
 export interface HudSnapshot {
@@ -81,6 +91,16 @@ export interface HudSnapshot {
   playerMaxHp: number;
   playerFocus: number;
   playerMaxFocus: number;
+  enemyTargetName: string | null;
+  enemyTargetHp: number;
+  enemyTargetMaxHp: number;
+  cigarettes: number;
+  maxCigarettes: number;
+  isSmoking: boolean;
+  smokeHoldProgress: number;
+  isBreatherBeat: boolean;
+  breatherMessage: string | null;
+  perspectiveMode: PerspectiveMode;
   comboCount: number;
   score: number;
   activeEnemyCount: number;

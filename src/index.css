@@ -24,3 +24,32 @@
     user-select: none;
   }
 }
+
+@keyframes press-to-start-pulse {
+  0%,
+  100% {
+    opacity: 0.34;
+    transform: scale(0.992);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.015);
+  }
+}
+
+@keyframes title-prompt-reveal {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.animate-press-start {
+  animation: press-to-start-pulse 2.4s ease-in-out infinite;
+}
+
+.animate-title-reveal {
+  animation: title-prompt-reveal 1.4s ease-out 0.65s both;
+}

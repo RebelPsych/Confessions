@@ -16,6 +16,10 @@ export class AudioSystem {
   private cueRegistry = new Map<string, AudioCueDefinition>();
   private decodedBuffers = new Map<string, AudioBuffer>();
   private activeMusicSource: AudioBufferSourceNode | null = null;
+  private rainSource: AudioBufferSourceNode | null = null;
+  private rainGain: GainNode | null = null;
+  private rainTargetActive = false;
+  private rainTargetVolume = 0.28;
   private settings: AudioVolumeSettings = {
     muted: false,
     masterVolume: 0.75,
@@ -53,6 +57,11 @@ export class AudioSystem {
       { id: 'ball_clank', channel: 'sfx', defaultVolume: 0.56 },
       { id: 'ball_puncture', channel: 'sfx', defaultVolume: 0.72 },
       { id: 'knife_draw', channel: 'sfx', defaultVolume: 0.55 },
+      { id: 'lighter_flick', channel: 'sfx', defaultVolume: 0.5 },
+      { id: 'smoke_inhale', channel: 'sfx', defaultVolume: 0.36 },
+      { id: 'smoke_exhale', channel: 'sfx', defaultVolume: 0.32 },
+      { id: 'breather_hum', channel: 'music', defaultVolume: 0.26 },
+      { id: 'neon_buzz', channel: 'sfx', defaultVolume: 0.22 },
     ];
     for (const cue of defaults) {
       this.cueRegistry.set(cue.id, cue);
@@ -63,6 +72,15 @@ export class AudioSystem {
     this.unsubscribers.push(
       this.bus.on('audio:cue', ({ cueId, volume }) => {
         this.playCue(cueId, volume);
+      }),
+      this.bus.on('animation:event', ({ eventName }) => {
+        if (
+          eventName === 'lighter_flick' ||
+          eventName === 'smoke_inhale' ||
+          eventName === 'smoke_exhale'
+        ) {
+          this.playCue(eventName);
+        }
       }),
       this.bus.on('combat:attackStarted', ({ moveId, isHeavy }) => {
         if (moveId.includes('special')) {
@@ -109,9 +127,113 @@ export class AudioSystem {
     }
 
     if (this.context && this.context.state === 'suspended') {
-      this.context.resume().catch(() => {
-        // Ignore resume errors prior to gesture
-      });
+      this.context
+        .resume()
+        .then(() => {
+          if (this.rainTargetActive) {
+            this.ensureRainLoopRunning();
+          }
+        })
+        .catch(() => {
+          // Ignore resume errors prior to gesture
+        });
+    } else if (this.context && this.context.state === 'running' && this.rainTargetActive) {
+      this.ensureRainLoopRunning();
+    }
+  }
+
+  /**
+   * Starts or smoothly fades out the procedural rainfall ambience used on the Opening Title screen.
+   */
+  setRainAmbience(active: boolean, targetVolume = 0.32): void {
+    this.rainTargetActive = active;
+    this.rainTargetVolume = targetVolume;
+
+    if (!active) {
+      if (this.context && this.rainGain) {
+        const now = this.context.currentTime;
+        this.rainGain.gain.cancelScheduledValues(now);
+        this.rainGain.gain.setTargetAtTime(0.0001, now, 0.28);
+      }
+      return;
+    }
+
+    if (!this.context) {
+      this.unlock();
+    }
+    if (this.context && this.context.state === 'running') {
+      this.ensureRainLoopRunning();
+    }
+  }
+
+  private ensureRainLoopRunning(): void {
+    if (!this.context || !this.musicGain || this.context.state !== 'running') return;
+    const ctx = this.context;
+    const now = ctx.currentTime;
+
+    if (!this.rainSource || !this.rainGain) {
+      // Synthesize a 3.5-second seamless rainfall loop (pink-filtered steady wash + soft droplet patters)
+      const duration = 3.5;
+      const sampleCount = Math.floor(ctx.sampleRate * duration);
+      const buffer = ctx.createBuffer(2, sampleCount, ctx.sampleRate);
+
+      for (let ch = 0; ch < 2; ch++) {
+        const data = buffer.getChannelData(ch);
+        let b0 = 0;
+        let b1 = 0;
+        let b2 = 0;
+        for (let i = 0; i < sampleCount; i++) {
+          const white = Math.random() * 2 - 1;
+          b0 = 0.997 * b0 + white * 0.029;
+          b1 = 0.985 * b1 + white * 0.032;
+          b2 = 0.95 * b2 + white * 0.048;
+          let sample = (b0 + b1 + b2 + white * 0.065) * 0.45;
+          // Sparse crisp raindrop patters
+          if (Math.random() < 0.0012) {
+            sample += (Math.random() * 2 - 1) * 0.34;
+          }
+          data[i] = sample;
+        }
+        // Crossfade last 2048 samples into first 2048 for click-free looping
+        const xf = Math.min(2048, Math.floor(sampleCount * 0.1));
+        for (let i = 0; i < xf; i++) {
+          const t = i / xf;
+          data[i] = data[i] * t + data[sampleCount - xf + i] * (1 - t);
+        }
+      }
+
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+
+      const lowpass = ctx.createBiquadFilter();
+      lowpass.type = 'lowpass';
+      lowpass.frequency.setValueAtTime(2400, now);
+
+      const highpass = ctx.createBiquadFilter();
+      highpass.type = 'highpass';
+      highpass.frequency.setValueAtTime(180, now);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+
+      source.connect(lowpass);
+      lowpass.connect(highpass);
+      highpass.connect(gain);
+      gain.connect(this.musicGain);
+      source.start(now);
+
+      this.rainSource = source;
+      this.rainGain = gain;
+    }
+
+    if (this.rainGain) {
+      this.rainGain.gain.cancelScheduledValues(now);
+      this.rainGain.gain.setTargetAtTime(
+        this.rainTargetActive ? this.rainTargetVolume : 0.0001,
+        now,
+        0.55
+      );
     }
   }
 
@@ -179,6 +301,15 @@ export class AudioSystem {
 
   dispose(): void {
     this.stopMusic();
+    if (this.rainSource) {
+      try {
+        this.rainSource.stop();
+      } catch {
+        // Already stopped
+      }
+      this.rainSource = null;
+      this.rainGain = null;
+    }
     for (const unsub of this.unsubscribers) {
       unsub();
     }
@@ -368,6 +499,71 @@ export class AudioSystem {
         osc.stop(now + 0.15);
         break;
       }
+      case 'lighter_flick': {
+        // Metallic Zippo clink + crisp flint spark hiss
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(2480, now);
+        osc.frequency.exponentialRampToValueAtTime(1180, now + 0.045);
+        gain.gain.setValueAtTime(volume * 0.42, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+        osc.start(now);
+        osc.stop(now + 0.07);
+        this.playFilteredNoise(now + 0.025, 0.09, 3200, 'bandpass', volume * 0.45);
+        break;
+      }
+      case 'smoke_inhale': {
+        // Soft warm ember crackle & slow draw
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(110, now);
+        gain.gain.setValueAtTime(0.0001, now);
+        osc.start(now);
+        osc.stop(now + 0.02);
+        this.playFilteredNoise(now, 0.28, 1650, 'bandpass', volume * 0.32);
+        break;
+      }
+      case 'smoke_exhale': {
+        // Quiet airy breath release into the night air
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(95, now);
+        gain.gain.setValueAtTime(0.0001, now);
+        osc.start(now);
+        osc.stop(now + 0.02);
+        this.playFilteredNoise(now, 0.38, 780, 'lowpass', volume * 0.34);
+        break;
+      }
+      case 'breather_hum': {
+        // Low moody noir ambient swell giving the player a calm breather beat between brawls
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(73.42, now); // Low D2
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(volume * 0.38, now + 0.45);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 2.35);
+        osc.start(now);
+        osc.stop(now + 2.4);
+
+        const fifth = ctx.createOscillator();
+        const fifthGain = ctx.createGain();
+        fifth.type = 'triangle';
+        fifth.frequency.setValueAtTime(110, now); // A2 noir fifth
+        fifth.connect(fifthGain);
+        fifthGain.connect(this.musicGain ?? this.sfxGain);
+        fifthGain.gain.setValueAtTime(0.001, now);
+        fifthGain.gain.linearRampToValueAtTime(volume * 0.16, now + 0.65);
+        fifthGain.gain.exponentialRampToValueAtTime(0.001, now + 2.35);
+        fifth.start(now);
+        fifth.stop(now + 2.4);
+        break;
+      }
+      case 'neon_buzz': {
+        // Subtle neon sign electrical sputter flicker
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(120, now);
+        gain.gain.setValueAtTime(volume * 0.24, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+        osc.start(now);
+        osc.stop(now + 0.08);
+        break;
+      }
       default: {
         osc.type = 'sine';
         osc.frequency.setValueAtTime(300, now);
@@ -377,5 +573,42 @@ export class AudioSystem {
         osc.stop(now + 0.09);
       }
     }
+  }
+
+  private playFilteredNoise(
+    startTime: number,
+    duration: number,
+    frequency: number,
+    filterType: BiquadFilterType,
+    volume: number
+  ): void {
+    if (!this.context || !this.sfxGain) return;
+    const ctx = this.context;
+    const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * duration));
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.frequency.setValueAtTime(frequency, startTime);
+    filter.Q.setValueAtTime(filterType === 'bandpass' ? 2.2 : 0.8, startTime);
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.001, startTime);
+    nGain.gain.linearRampToValueAtTime(volume, startTime + Math.min(0.05, duration * 0.25));
+    nGain.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
+
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(this.sfxGain);
+
+    noise.start(startTime);
+    noise.stop(startTime + duration + 0.02);
   }
 }

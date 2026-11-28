@@ -68,6 +68,13 @@ export class AnimationSystem {
     if (entity.combat.activeMoveId) {
       return;
     }
+    if (
+      entity.animation.clipId === 'smoke_light' ||
+      entity.animation.clipId === 'smoke_drag' ||
+      (entity.animation.clipId === 'smoke_tap' && !entity.animation.finished)
+    ) {
+      return;
+    }
     if (!entity.grounded) {
       this.play(entity, 'jump');
       return;

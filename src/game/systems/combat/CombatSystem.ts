@@ -1,9 +1,15 @@
 import { GameEntity } from '../../core/Entity';
 import { EventBus } from '../../core/EventBus';
-import { Box25D, Vec3 } from '../../core/types';
+import { EntityKind, Box25D, Vec3 } from '../../core/types';
 import { AnimationSystem } from '../animation/AnimationSystem';
 import { ActiveHitboxView, MoveDefinition } from './CombatTypes';
 import { MoveRegistry } from './MoveRegistry';
+
+export interface CombatCheatModifiers {
+  invulnerability: boolean;
+  infiniteAmmo: boolean;
+  oneHitKill: boolean;
+}
 
 export type HitInterceptor = (
   attacker: GameEntity,
@@ -82,7 +88,12 @@ export class CombatSystem {
     return true;
   }
 
-  update(entities: GameEntity[], dt: number, hitInterceptor?: HitInterceptor): void {
+  update(
+    entities: GameEntity[],
+    dt: number,
+    hitInterceptor?: HitInterceptor,
+    cheats?: CombatCheatModifiers
+  ): void {
     this.activeHitboxes = [];
 
     for (let i = 0; i < entities.length; i++) {
@@ -118,9 +129,13 @@ export class CombatSystem {
         }
       }
 
-      // Passive focus regeneration when out of hitstun
+      // Passive focus regeneration (or instant max under Infinite Ammo)
       if (!combat.isDead && combat.focus < combat.maxFocus) {
-        combat.focus = Math.min(combat.maxFocus, combat.focus + dt * 2.5);
+        if (cheats?.infiniteAmmo && entity.kind === EntityKind.Player) {
+          combat.focus = combat.maxFocus;
+        } else {
+          combat.focus = Math.min(combat.maxFocus, combat.focus + dt * 2.5);
+        }
       }
 
       // Advance active attack move timeline
@@ -143,7 +158,7 @@ export class CombatSystem {
             moveId: move.id,
             box: hitbox,
           });
-          this.resolveHits(entity, move, hitbox, entities, hitInterceptor);
+          this.resolveHits(entity, move, hitbox, entities, hitInterceptor, cheats);
         }
 
         if (combat.moveElapsed >= totalDuration) {
@@ -183,7 +198,8 @@ export class CombatSystem {
     move: MoveDefinition,
     hitbox: Box25D,
     entities: GameEntity[],
-    hitInterceptor?: HitInterceptor
+    hitInterceptor?: HitInterceptor,
+    cheats?: CombatCheatModifiers
   ): void {
     for (let i = 0; i < entities.length; i++) {
       const target = entities[i];
@@ -228,8 +244,16 @@ export class CombatSystem {
         );
       }
 
+      // One Hit Kill cheat: any player attack instantly eliminates any enemy or boss
+      const resolvedDamage =
+        cheats?.oneHitKill &&
+        attacker.kind === EntityKind.Player &&
+        target.kind === EntityKind.Enemy
+          ? Math.max(move.damage, target.combat.hp)
+          : move.damage;
+
       // Apply damage & reaction state
-      target.combat.hp = Math.max(0, target.combat.hp - move.damage);
+      target.combat.hp = Math.max(0, target.combat.hp - resolvedDamage);
       target.combat.activeMoveId = null;
       target.combat.hitstunTimer = move.hitstunSeconds;
       target.render.hitFlashTimer = 0.11;
@@ -248,13 +272,16 @@ export class CombatSystem {
         attackerId: attacker.id,
         defenderId: target.id,
         moveId: move.id,
-        damage: move.damage,
+        damage: resolvedDamage,
         hitstopMs: move.hitstopMs,
         shakeTrauma: move.shakeTrauma,
         impactPoint,
       });
 
-      if (target.combat.hp <= 0) {
+      // Invulnerability cheat: when health runs out, Richard does not die
+      const preventDeath = target.kind === EntityKind.Player && Boolean(cheats?.invulnerability);
+
+      if (target.combat.hp <= 0 && !preventDeath) {
         target.combat.isDead = true;
         target.combat.deathTimer = 0;
         target.combat.isKnockedDown = false;

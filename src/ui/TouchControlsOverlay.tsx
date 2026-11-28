@@ -1,10 +1,14 @@
 import React, { useEffect, useRef } from 'react';
 import { InputAction } from '../game/systems/input/InputTypes';
 import { TouchSource } from '../game/systems/input/TouchSource';
+import { SmokeHealButton } from './SmokeHealButton';
 
 interface TouchControlsOverlayProps {
   touchSource: TouchSource;
   visible: boolean;
+  cigarettes: number;
+  isSmoking: boolean;
+  smokeHoldProgress: number;
 }
 
 interface ActionPadConfig {
@@ -17,15 +21,15 @@ interface ActionPadConfig {
 
 const ACTION_PADS: ActionPadConfig[] = [
   {
-    action: InputAction.LightAttack,
-    label: 'Light Attack',
-    shortLabel: 'Light',
+    action: InputAction.Kick,
+    label: 'Kick',
+    shortLabel: 'Kick',
     accentClass: 'border-[#f2ece4]/30 bg-[#1a171f]/82 active:bg-[#c83a32]/85',
     positionClass: 'right-16 bottom-12',
   },
   {
     action: InputAction.HeavyAttack,
-    label: 'Heavy Attack',
+    label: 'Heavy Punch',
     shortLabel: 'Heavy',
     accentClass: 'border-[#c83a32]/55 bg-[#261619]/85 active:bg-[#c83a32]',
     positionClass: 'right-2 bottom-20',
@@ -37,20 +41,19 @@ const ACTION_PADS: ActionPadConfig[] = [
     accentClass: 'border-[#f2ece4]/25 bg-[#1a171f]/82 active:bg-[#383142]',
     positionClass: 'right-2 bottom-2',
   },
-  {
-    action: InputAction.Special,
-    label: 'Special Move',
-    shortLabel: 'Spec',
-    accentClass: 'border-[#c9a25b]/55 bg-[#221d16]/85 active:bg-[#c9a25b] active:text-[#0d0c0f]',
-    positionClass: 'right-[7.5rem] bottom-2',
-  },
 ];
 
 /**
  * Mobile-first multi-touch overlay writing directly to TouchSource via Pointer Events
  * so thumbstick dragging and rapid attack presses produce zero React re-renders.
  */
-export function TouchControlsOverlay({ touchSource, visible }: TouchControlsOverlayProps) {
+export function TouchControlsOverlay({
+  touchSource,
+  visible,
+  cigarettes,
+  isSmoking,
+  smokeHoldProgress,
+}: TouchControlsOverlayProps) {
   const stickBaseRef = useRef<HTMLDivElement | null>(null);
   const stickKnobRef = useRef<HTMLDivElement | null>(null);
   const activeStickPointerId = useRef<number | null>(null);
@@ -138,7 +141,6 @@ export function TouchControlsOverlay({ touchSource, visible }: TouchControlsOver
     const action = activeButtonPointers.current.get(e.pointerId);
     if (action) {
       activeButtonPointers.current.delete(e.pointerId);
-      // Only release if no other finger is holding the same action
       const stillHeld = Array.from(activeButtonPointers.current.values()).includes(action);
       if (!stillHeld) {
         touchSource.setActionState(action, false);
@@ -160,7 +162,6 @@ export function TouchControlsOverlay({ touchSource, visible }: TouchControlsOver
         aria-label="Movement thumbstick"
         className="pointer-events-auto relative w-28 h-28 sm:w-32 sm:h-32 rounded-full border border-[#f2ece4]/22 bg-[#121016]/72 flex items-center justify-center touch-none"
       >
-        {/* Subtle cardinal axis notches */}
         <span className="pointer-events-none absolute top-2.5 w-1.5 h-1.5 rounded-full bg-[#f2ece4]/25" />
         <span className="pointer-events-none absolute bottom-2.5 w-1.5 h-1.5 rounded-full bg-[#f2ece4]/25" />
         <span className="pointer-events-none absolute left-2.5 w-1.5 h-1.5 rounded-full bg-[#f2ece4]/25" />
@@ -172,7 +173,7 @@ export function TouchControlsOverlay({ touchSource, visible }: TouchControlsOver
         />
       </div>
 
-      {/* Right: Multi-touch Arcade Action Pad */}
+      {/* Right: Multi-touch Arcade Action Pad (Kick, Heavy, Jump + Cigarette Heal Button) */}
       <div className="pointer-events-none relative w-48 h-36 sm:w-52 sm:h-40">
         {ACTION_PADS.map((pad) => (
           <button
@@ -188,6 +189,15 @@ export function TouchControlsOverlay({ touchSource, visible }: TouchControlsOver
             {pad.shortLabel}
           </button>
         ))}
+
+        <div className="pointer-events-none absolute right-[7.5rem] bottom-2">
+          <SmokeHealButton
+            cigarettes={cigarettes}
+            isSmoking={isSmoking}
+            holdProgress={smokeHoldProgress}
+            onPressChange={(pressed) => touchSource.setActionState(InputAction.Heal, pressed)}
+          />
+        </div>
       </div>
     </div>
   );
