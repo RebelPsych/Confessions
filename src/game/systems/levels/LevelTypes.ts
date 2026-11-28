@@ -127,6 +127,31 @@ export interface StageObstacleDefinition {
   height?: number;
 }
 
+export interface ElevatedPlatformDefinition {
+  id: string;
+  label: string;
+  /** Walkable elevated deck bounds in world X/Z */
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  /** Elevation height in logical pixels above main floor (y = 0) */
+  elevationY: number;
+  /** Optional sloped step/ramp entry width along the left edge */
+  rampWidthX?: number;
+}
+
+export interface LevelSelectEntry {
+  id: string;
+  stageId: string;
+  name: string;
+  subtitle: string;
+  previewSrc: string;
+  spawnX: number;
+  spawnZ: number;
+  cropBottomCaption?: boolean;
+}
+
 export interface LevelDefinition {
   id: string;
   title: string;
@@ -142,12 +167,26 @@ export interface LevelDefinition {
   floorProfile?: FloorBoundaryPoint[];
   /** Optional solid environmental obstacles (dumpsters, steps, pillars, barrels, trash cans) */
   obstacles?: StageObstacleDefinition[];
+  /** Optional elevated 2.5D combat platforms (e.g. Grand Showroom performance stage) */
+  elevatedPlatforms?: ElevatedPlatformDefinition[];
   /** Optional interactive basketball court section config */
   basketballCourt?: BasketballCourtConfig;
   /** Optional enterable portals (e.g. break in chain-link fence into Basketball Court mini-game) */
   portals?: StagePortalDefinition[];
   /** Optional 2.5D <-> 2D perspective scene switches (e.g. 2D Velvet Lounge entrance facade) */
   perspectiveZones?: PerspectiveZoneDefinition[];
+  /** Optional foreground velvet ropes & brass stanchions rendered in front of characters */
+  foregroundVelvetRopes?: boolean;
+  /** Optional Grand Showroom empty performance stage (no dancers), 3 poles & animated spotlights */
+  grandShowroomStage?: boolean;
+  /** Optional foreground cocktail tables, chairs & champagne buckets rendered in front of actors */
+  foregroundShowroomTables?: boolean;
+  /** Optional layered next-screen slot visible through an architectural hallway/archway */
+  nextLayeredScreen?: {
+    assetId?: string;
+    archwayBounds: { x: number; y: number; width: number; height: number };
+    label?: string;
+  };
   playerSpawn: Vec3;
   /** Sequential side-scrolling & descending illustrated background panels */
   backgroundPanels?: BackgroundPanelDefinition[];

@@ -47,9 +47,11 @@ export const RICHARD_SMOKE_CONFIG = {
 } as const;
 
 export const RICHARD_LEAN_SMOKE_CONFIG = {
-  src: '/src/assets/images/richard_lean_smoke_sheet_1795857821145.jpg',
-  frameCount: 5,
-  renderScale: 160 / 688,
+  src: '/assets/aistudio/image_cd57b577.jpg',
+  frameCount: 10,
+  gridCols: 5,
+  gridRows: 2,
+  renderScale: 160 / 252,
 } as const;
 
 function buildSequentialWalkFrames(frameCount: number, fps: number): AnimationFrame[] {
@@ -353,10 +355,11 @@ export function registerRichardCharacter(
       renderScale: RICHARD_LEAN_SMOKE_CONFIG.renderScale,
       spriteSheet: {
         frameCount: RICHARD_LEAN_SMOKE_CONFIG.frameCount,
-        stripAxis: 'horizontal',
-        frameDetection: 'content_gaps',
+        frameDetection: 'grid',
+        gridCols: RICHARD_LEAN_SMOKE_CONFIG.gridCols,
+        gridRows: RICHARD_LEAN_SMOKE_CONFIG.gridRows,
         horizontalAnchor: 'feet_center',
-        removeExteriorWhiteBackground: true,
+        removeExteriorBorderColor: true,
         normalizeGroundAnchor: true,
       },
     },

@@ -94,7 +94,12 @@ export function GameShell() {
       if (
         menuState.screen === GameScreenState.Title &&
         modalSubView === 'main' &&
-        (e.code === 'Enter' || e.code === 'Space')
+        !e.repeat &&
+        e.code !== 'Escape' &&
+        e.key !== 'Shift' &&
+        e.key !== 'Control' &&
+        e.key !== 'Alt' &&
+        e.key !== 'Meta'
       ) {
         e.preventDefault();
         engine.unlockTitleAmbience();
@@ -144,7 +149,6 @@ export function GameShell() {
             muted={menuState.settings.muted}
             onStart={() => engine.startGame()}
             onOpenControls={() => setModalSubView('controls')}
-            onOpenCheats={() => setModalSubView('cheats')}
             onOpenSettings={() => setModalSubView('settings')}
             onToggleMute={() => engine.toggleMute()}
             onUnlockAudio={() => engine.unlockTitleAmbience()}
@@ -181,6 +185,10 @@ export function GameShell() {
           onCloseSubView={() => setModalSubView('main')}
           onResume={() => engine.resumeGame()}
           onRestart={() => engine.restartStage()}
+          onSelectLevel={(entry) => {
+            setModalSubView('main');
+            engine.warpToLevel(entry.stageId, entry.spawnX, entry.spawnZ);
+          }}
           onReturnToTitle={() => {
             setModalSubView('main');
             engine.returnToTitle();

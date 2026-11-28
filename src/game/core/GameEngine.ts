@@ -21,6 +21,8 @@ import {
 } from '../systems/rendering/RenderPipeline';
 import { RaccoonRenderView, RaccoonSequence } from '../systems/events/RaccoonSequence';
 import { BasketballSystem, BasketballUpdateCallbacks } from '../systems/events/BasketballSystem';
+import { VelvetRoomCallbacks, VelvetRoomPropsSystem } from '../systems/events/VelvetRoomProps';
+import { GrandShowroomCallbacks, GrandShowroomSystem } from '../systems/events/GrandShowroomSystem';
 import {
   registerRichardCharacter,
   RICHARD_ANIMATION_SET_ID,
@@ -56,6 +58,8 @@ export class GameEngine {
   readonly renderer: RenderPipeline;
   readonly raccoon: RaccoonSequence;
   readonly basketball: BasketballSystem;
+  readonly velvetProps: VelvetRoomPropsSystem;
+  readonly showroom: GrandShowroomSystem;
 
   private entities: GameEntity[] = [];
   private player: GameEntity | null = null;
@@ -94,11 +98,15 @@ export class GameEngine {
   private titleElapsed = 0;
   private leanSmokeClock = 0;
   private isPlayerWallLeaning = true;
+  private isIntroStandup = false;
+  private introStandupElapsed = 0;
+  private introFlickSparked = false;
   private titleBuzzStage = 0;
   private lastLeanAudioStage = 0;
   private lastHitEnemyId: string | null = null;
 
   private static readonly WALL_LEAN_POS = { x: 472, y: 0, z: 626 } as const;
+  private static readonly INTRO_STANDUP_DURATION = 1.18;
 
   private static readonly HIDDEN_RACCOON_VIEW: RaccoonRenderView = {
     visible: false,
@@ -114,6 +122,8 @@ export class GameEngine {
   private boundResize: () => void;
   private unsubscribers: Array<() => void> = [];
   private basketballCallbacks: BasketballUpdateCallbacks;
+  private velvetRoomCallbacks: VelvetRoomCallbacks;
+  private showroomCallbacks: GrandShowroomCallbacks;
 
   constructor() {
     this.bus = new EventBus();
@@ -130,6 +140,8 @@ export class GameEngine {
     this.renderer = new RenderPipeline(this.assets, this.animation);
     this.raccoon = new RaccoonSequence(this.bus);
     this.basketball = new BasketballSystem(this.bus);
+    this.velvetProps = new VelvetRoomPropsSystem(this.bus);
+    this.showroom = new GrandShowroomSystem(this.bus);
 
     this.audio.updateSettings(this.menus.getSettings());
     this.bindEngineEvents();
@@ -143,6 +155,8 @@ export class GameEngine {
     );
 
     this.basketballCallbacks = this.createBasketballCallbacks();
+    this.velvetRoomCallbacks = this.createVelvetRoomCallbacks();
+    this.showroomCallbacks = this.createShowroomCallbacks();
     this.boundLoop = this.frameLoop.bind(this);
     this.boundResize = () => this.renderer.resize();
 
@@ -159,11 +173,17 @@ export class GameEngine {
           this.audio.setRainAmbience(!settings.muted, 0.34);
         }
       }),
-      this.bus.on('combat:hit', ({ defenderId, hitstopMs, shakeTrauma, impactPoint, damage }) => {
+      this.bus.on('combat:hit', ({ attackerId, defenderId, hitstopMs, shakeTrauma, impactPoint, damage }) => {
         this.hitstopTimer = Math.max(this.hitstopTimer, hitstopMs / 1000);
         this.camera.addTrauma(shakeTrauma);
         this.score += damage * 10;
-        if (!this.player || defenderId !== this.player.id) {
+        if (this.player) {
+          if (defenderId !== this.player.id) {
+            this.lastHitEnemyId = defenderId;
+          } else if (attackerId !== this.player.id) {
+            this.lastHitEnemyId = attackerId;
+          }
+        } else {
           this.lastHitEnemyId = defenderId;
         }
         this.particles.emitBurst(impactPoint, 10, {
@@ -173,6 +193,9 @@ export class GameEngine {
           sizeMin: 2.5,
           sizeMax: 6,
         });
+        if (this.velvetProps.isActive() && damage >= 14) {
+          this.velvetProps.triggerChandelierShimmer(0.7, this.particles);
+        }
       }),
       this.bus.on('combat:ko', ({ entityId }) => {
         if (this.player && entityId === this.player.id) {
@@ -247,7 +270,14 @@ export class GameEngine {
     this.audio.unlock();
     this.audio.setRainAmbience(false);
     this.audio.playCue('ui_confirm');
-    this.loadStage(stageId ?? this.levels.getActiveLevel().id);
+    const targetStageId = stageId ?? this.levels.getActiveLevel().id;
+    this.loadStage(targetStageId);
+    if (targetStageId === 'confessions_alley') {
+      this.isPlayerWallLeaning = true;
+      this.isIntroStandup = true;
+      this.introStandupElapsed = 0;
+      this.introFlickSparked = false;
+    }
     this.menus.setScreen(GameScreenState.Playing);
     this.bus.emit('engine:started', { stageId: this.levels.getActiveLevel().id });
     this.pushHudSnapshot();
@@ -275,8 +305,53 @@ export class GameEngine {
     this.input.clearAll();
     const defaultId = this.levels.registry.getDefaultLevel().id;
     this.loadStage(defaultId);
+    this.isPlayerWallLeaning = false;
+    this.isIntroStandup = false;
+    if (this.player) {
+      this.player.position.x = GameEngine.WALL_LEAN_POS.x + 14;
+      this.player.position.z = GameEngine.WALL_LEAN_POS.z + 6;
+      this.animation.play(this.player, 'idle', true);
+    }
     this.menus.setScreen(GameScreenState.Playing);
     this.bus.emit('engine:reset', { stageId: defaultId });
+    this.pushHudSnapshot();
+  }
+
+  enterVelvetRoom(): void {
+    this.warpToLevel('velvet_grand_entrance');
+  }
+
+  warpToLevel(stageId: string, spawnX?: number, spawnZ?: number): void {
+    this.audio.unlock();
+    this.audio.setRainAmbience(false);
+    this.audio.playCue('ui_confirm');
+    this.input.clearAll();
+    this.loadStage(stageId);
+    this.isPlayerWallLeaning = false;
+    this.isIntroStandup = false;
+
+    if (this.player) {
+      if (spawnX !== undefined) {
+        this.player.position.x = spawnX;
+        this.levels.markZonesBeforeXCompleted(spawnX);
+      }
+      if (spawnZ !== undefined) {
+        this.player.position.z = spawnZ;
+      }
+      this.player.position.y = this.levels.getGroundHeightAt(
+        this.player.position.x,
+        this.player.position.z
+      );
+      this.player.grounded = true;
+      this.animation.play(this.player, 'idle', true);
+      this.camera.snapTo(
+        this.player.position.x,
+        this.levels.getDesiredCameraYAt(this.player.position.x)
+      );
+    }
+
+    this.menus.setScreen(GameScreenState.Playing);
+    this.bus.emit('engine:started', { stageId });
     this.pushHudSnapshot();
   }
 
@@ -286,6 +361,9 @@ export class GameEngine {
     this.titleElapsed = 0;
     this.titleBuzzStage = 0;
     this.leanSmokeClock = 0;
+    this.isIntroStandup = false;
+    this.introStandupElapsed = 0;
+    this.introFlickSparked = false;
     this.lastLeanAudioStage = 0;
     this.loadStage(this.levels.registry.getDefaultLevel().id);
     this.menus.setScreen(GameScreenState.Title);
@@ -329,6 +407,9 @@ export class GameEngine {
 
     const startsLeaningAtWall = level.id === 'confessions_alley';
     this.isPlayerWallLeaning = startsLeaningAtWall;
+    this.isIntroStandup = false;
+    this.introStandupElapsed = 0;
+    this.introFlickSparked = false;
 
     const spawnPos = startsLeaningAtWall
       ? { ...GameEngine.WALL_LEAN_POS }
@@ -364,6 +445,8 @@ export class GameEngine {
     this.entities = [this.player];
     this.raccoon.reset(level.id === 'confessions_alley');
     this.basketball.reset(level.basketballCourt);
+    this.velvetProps.reset(level.id === 'velvet_grand_entrance');
+    this.showroom.reset(level.id === 'velvet_grand_showroom');
     this.camera.snapTo(
       startsLeaningAtWall ? 0 : this.player.position.x,
       this.levels.getDesiredCameraYAt(this.player.position.x)
@@ -397,6 +480,8 @@ export class GameEngine {
     this.particles.clear();
     this.hitstopTimer = 0;
     this.basketball.reset(targetLevel.basketballCourt);
+    this.velvetProps.reset(targetLevel.id === 'velvet_grand_entrance');
+    this.showroom.reset(targetLevel.id === 'velvet_grand_showroom');
     this.camera.snapTo(
       this.player.position.x,
       this.levels.getDesiredCameraYAt(this.player.position.x)
@@ -478,6 +563,9 @@ export class GameEngine {
           ? this.raccoon.getRenderView()
           : GameEngine.HIDDEN_RACCOON_VIEW,
       basketball: this.basketball.getRenderView(this.player),
+      velvetRoom: this.velvetProps.getRenderView(),
+      showroom: this.showroom.getRenderView(this.player),
+      getGroundHeightAt: (x, z) => this.levels.getGroundHeightAt(x, z),
       smokeEmber: this.getSmokeEmberView(),
       wallLean,
       openingTitle,
@@ -505,14 +593,14 @@ export class GameEngine {
     }
 
     // Soft inhale/exhale audio accents synced to Richard's leaning cigarette loop
-    const cyclePos = this.leanSmokeClock % 7.8;
-    if (cyclePos >= 2.65 && cyclePos < 3.4 && this.lastLeanAudioStage !== 1) {
+    const cyclePos = this.leanSmokeClock % 7.4;
+    if (cyclePos >= 2.55 && cyclePos < 3.3 && this.lastLeanAudioStage !== 1) {
       this.lastLeanAudioStage = 1;
       this.audio.playCue('smoke_inhale', 0.2);
-    } else if (cyclePos >= 6.08 && cyclePos < 6.8 && this.lastLeanAudioStage !== 2) {
+    } else if (cyclePos >= 5.55 && cyclePos < 6.4 && this.lastLeanAudioStage !== 2) {
       this.lastLeanAudioStage = 2;
       this.audio.playCue('smoke_exhale', 0.22);
-    } else if (cyclePos < 1.5) {
+    } else if (cyclePos < 1.4) {
       this.lastLeanAudioStage = 0;
     }
   }
@@ -568,6 +656,7 @@ export class GameEngine {
     if (!active) {
       return {
         active: false,
+        mode: 'smoke_loop',
         assetId: RICHARD_ASSET_IDS.leanSmokeSheet,
         position: { ...GameEngine.WALL_LEAN_POS },
         scale: RICHARD_WALK_CONFIG.visualScale,
@@ -578,83 +667,142 @@ export class GameEngine {
         emberProgress: 0,
         emberIntensity: 0,
         exhaleProgress: 0,
+        flickProgress: 0,
         loopTime: 0,
       };
     }
 
-    // Smooth 7.8s loop: relaxed lean -> smooth arm rise -> drag -> smooth arm drop ->
-    // hold smoke for ~2.0s while arm stays down -> smooth curling exhale -> relax
-    const cycle = this.leanSmokeClock % 7.8;
+    // Bottom row (frames 5 -> 6 -> 7 -> 8 -> 9): flick cigarette butt & stand up off the wall
+    if (this.isIntroStandup) {
+      const t = this.introStandupElapsed;
+      const total = GameEngine.INTRO_STANDUP_DURATION;
+      const flickProgress = Math.max(0, Math.min(1, t / total));
+      let frameA = 5;
+      let frameB = 5;
+      let blend = 0;
+      let offsetX = 0;
+      let offsetZ = 0;
+
+      if (t < 0.19) {
+        frameA = 5;
+        frameB = 6;
+        blend = Math.max(0, (t - 0.11) / 0.08);
+      } else if (t < 0.38) {
+        frameA = 6;
+        frameB = 7;
+        blend = Math.max(0, (t - 0.3) / 0.08);
+      } else if (t < 0.58) {
+        frameA = 7;
+        frameB = 8;
+        blend = Math.max(0, (t - 0.48) / 0.1);
+      } else if (t < 0.88) {
+        frameA = 8;
+        frameB = 9;
+        blend = Math.max(0, (t - 0.74) / 0.14);
+      } else {
+        frameA = 9;
+        frameB = 9;
+        blend = 0;
+        const stepT = Math.max(0, Math.min(1, (t - 0.88) / Math.max(0.01, total - 0.88)));
+        offsetX = stepT * 14;
+        offsetZ = stepT * 6;
+      }
+
+      return {
+        active: true,
+        mode: 'flick_standup',
+        assetId: RICHARD_ASSET_IDS.leanSmokeSheet,
+        position: {
+          x: GameEngine.WALL_LEAN_POS.x + offsetX,
+          y: 0,
+          z: GameEngine.WALL_LEAN_POS.z + offsetZ,
+        },
+        scale: RICHARD_WALK_CONFIG.visualScale,
+        frameA,
+        frameB,
+        blend,
+        emberAtMouth: false,
+        emberProgress: 0,
+        emberIntensity: flickProgress < 0.78 ? 0.82 : 0,
+        exhaleProgress: 0,
+        flickProgress,
+        loopTime: this.leanSmokeClock,
+      };
+    }
+
+    // Top row (frames 0 -> 1 -> 2 -> 3 -> 4): smooth looping wall-lean smoking animation
+    const cycle = this.leanSmokeClock % 7.4;
     let frameA = 0;
     let frameB = 0;
     let blend = 0;
     let emberAtMouth = false;
-    let emberProgress = 0; // 0 = at lowered fingers, 1 = at lips
-    let emberIntensity = 0.48 + Math.sin(this.leanSmokeClock * 3.8) * 0.14;
+    let emberProgress = 0; // 0 = at waist hand, 1 = at lips
+    let emberIntensity = 0.5 + Math.sin(this.leanSmokeClock * 3.8) * 0.14;
     let exhaleProgress = 0;
 
-    if (cycle < 1.85) {
+    if (cycle < 1.65) {
       frameA = 0;
       frameB = 0;
       blend = 0;
-    } else if (cycle < 2.25) {
+    } else if (cycle < 2.15) {
       frameA = 0;
       frameB = 1;
-      blend = (cycle - 1.85) / 0.4;
-      emberProgress = blend * 0.52;
-    } else if (cycle < 2.65) {
+      blend = (cycle - 1.65) / 0.5;
+      emberProgress = blend * 0.58;
+    } else if (cycle < 2.55) {
       frameA = 1;
       frameB = 2;
-      blend = (cycle - 2.25) / 0.4;
-      emberProgress = 0.52 + blend * 0.48;
+      blend = (cycle - 2.15) / 0.4;
+      emberProgress = 0.58 + blend * 0.42;
       emberAtMouth = blend > 0.55;
-      emberIntensity = 0.55 + blend * 0.45;
-    } else if (cycle < 3.4) {
+      emberIntensity = 0.58 + blend * 0.42;
+    } else if (cycle < 3.3) {
       frameA = 2;
       frameB = 2;
       blend = 0;
       emberAtMouth = true;
       emberProgress = 1;
-      emberIntensity = 0.88 + Math.sin((cycle - 2.65) * 10) * 0.12;
-    } else if (cycle < 3.75) {
+      emberIntensity = 0.9 + Math.sin((cycle - 2.55) * 10) * 0.1;
+    } else if (cycle < 3.7) {
       frameA = 2;
-      frameB = 1;
-      blend = (cycle - 3.4) / 0.35;
-      emberProgress = 1 - blend * 0.48;
-      emberAtMouth = blend < 0.45;
-      emberIntensity = 0.9 - blend * 0.32;
-    } else if (cycle < 4.1) {
-      frameA = 1;
       frameB = 3;
-      blend = (cycle - 3.75) / 0.35;
-      emberProgress = 0.52 * (1 - blend);
-      emberIntensity = 0.58;
-    } else if (cycle < 6.05) {
-      // Holds the smoke inside for ~2 full seconds with arm resting back down
+      blend = (cycle - 3.3) / 0.4;
+      emberProgress = 1 - blend * 0.25;
+      emberAtMouth = blend < 0.4;
+      emberIntensity = 0.88 - blend * 0.26;
+    } else if (cycle < 5.25) {
+      // Holds the smoke briefly before dropping his arm to exhale
       frameA = 3;
       frameB = 3;
       blend = 0;
-      emberProgress = 0;
-      emberIntensity = 0.46 + Math.sin(this.leanSmokeClock * 3.2) * 0.12;
-    } else if (cycle < 6.38) {
+      emberProgress = 0.72;
+      emberIntensity = 0.54 + Math.sin(this.leanSmokeClock * 3.2) * 0.12;
+    } else if (cycle < 5.6) {
       frameA = 3;
       frameB = 4;
-      blend = (cycle - 6.05) / 0.33;
-      exhaleProgress = blend * 0.25;
-    } else if (cycle < 7.48) {
+      blend = (cycle - 5.25) / 0.35;
+      emberProgress = 0.72 * (1 - blend);
+      emberIntensity = 0.52 * (1 - blend * 0.85);
+      exhaleProgress = blend * 0.22;
+    } else if (cycle < 6.95) {
       frameA = 4;
       frameB = 4;
       blend = 0;
-      exhaleProgress = 0.25 + ((cycle - 6.38) / 1.1) * 0.75;
+      emberProgress = 0;
+      emberIntensity = 0.08;
+      exhaleProgress = 0.22 + ((cycle - 5.6) / 1.35) * 0.78;
     } else {
       frameA = 4;
       frameB = 0;
-      blend = (cycle - 7.48) / 0.32;
+      blend = (cycle - 6.95) / 0.45;
+      emberProgress = 0;
+      emberIntensity = 0.08 + blend * 0.42;
       exhaleProgress = 1;
     }
 
     return {
       active: true,
+      mode: 'smoke_loop',
       assetId: RICHARD_ASSET_IDS.leanSmokeSheet,
       position: { ...GameEngine.WALL_LEAN_POS },
       scale: RICHARD_WALK_CONFIG.visualScale,
@@ -665,6 +813,7 @@ export class GameEngine {
       emberProgress,
       emberIntensity,
       exhaleProgress,
+      flickProgress: 0,
       loopTime: this.leanSmokeClock,
     };
   }
@@ -714,6 +863,112 @@ export class GameEngine {
       onBallPunctured: () => {
         this.hitstopTimer = Math.max(this.hitstopTimer, 0.085);
         this.camera.addTrauma(0.45);
+      },
+    };
+  }
+
+  private createVelvetRoomCallbacks(): VelvetRoomCallbacks {
+    return {
+      onPropSlamEnemy: (enemy, bonusDamage, stunSeconds) => {
+        const oneHit = this.menus.getSettings().cheats.oneHitKill;
+        const resolvedDamage = oneHit ? Math.max(bonusDamage, enemy.combat.hp) : bonusDamage;
+        enemy.combat.hp = Math.max(0, enemy.combat.hp - resolvedDamage);
+        enemy.combat.activeMoveId = null;
+        enemy.combat.hitstunTimer = Math.max(enemy.combat.hitstunTimer, 0.24);
+        if (enemy.ai) {
+          enemy.ai.staggerTimer = Math.max(enemy.ai.staggerTimer ?? 0, stunSeconds);
+        }
+        enemy.render.hitFlashTimer = 0.12;
+        this.lastHitEnemyId = enemy.id;
+        this.score += resolvedDamage * 15;
+        this.hitstopTimer = Math.max(this.hitstopTimer, 0.045);
+
+        if (enemy.combat.hp <= 0 && !enemy.combat.isDead) {
+          enemy.combat.isDead = true;
+          enemy.combat.deathTimer = 0;
+          enemy.combat.isKnockedDown = false;
+          enemy.combat.hitstunTimer = 0;
+          const set = this.animation.registry.getSet(enemy.render.animationSetId);
+          this.animation.play(enemy, set?.clips.death ? 'death' : 'knockdown', true);
+          this.bus.emit('combat:ko', {
+            entityId: enemy.id,
+            killerId: this.player?.id ?? 'velvet_prop',
+          });
+        }
+      },
+      onPropCallout: (text, x, y, z, color) => {
+        this.basketball.spawnCallout(text, x, y, z, color);
+      },
+      onCameraTrauma: (amount) => {
+        this.camera.addTrauma(amount);
+      },
+    };
+  }
+
+  private createShowroomCallbacks(): GrandShowroomCallbacks {
+    const applyEnemyImpact = (
+      enemy: GameEntity,
+      rawDamage: number,
+      stunSeconds: number,
+      knockbackX?: number,
+      knockdown = false
+    ) => {
+      const oneHit = this.menus.getSettings().cheats.oneHitKill;
+      const resolvedDamage = oneHit ? Math.max(rawDamage, enemy.combat.hp) : rawDamage;
+      enemy.combat.hp = Math.max(0, enemy.combat.hp - resolvedDamage);
+      enemy.combat.activeMoveId = null;
+      enemy.combat.hitstunTimer = Math.max(enemy.combat.hitstunTimer, 0.28);
+      if (enemy.ai) {
+        enemy.ai.staggerTimer = Math.max(enemy.ai.staggerTimer ?? 0, stunSeconds);
+      }
+      if (knockbackX !== undefined) {
+        enemy.velocity.x = knockbackX;
+      }
+      if (knockdown && enemy.combat.hp > 0) {
+        enemy.combat.isKnockedDown = true;
+        enemy.combat.knockdownTimer = 0.78;
+        enemy.velocity.y = Math.max(enemy.velocity.y, 170);
+        enemy.grounded = false;
+        this.animation.play(enemy, 'knockdown', true);
+      }
+      enemy.render.hitFlashTimer = 0.12;
+      this.lastHitEnemyId = enemy.id;
+      this.score += resolvedDamage * 15;
+      this.hitstopTimer = Math.max(this.hitstopTimer, 0.05);
+
+      if (enemy.combat.hp <= 0 && !enemy.combat.isDead) {
+        enemy.combat.isDead = true;
+        enemy.combat.deathTimer = 0;
+        enemy.combat.isKnockedDown = false;
+        enemy.combat.hitstunTimer = 0;
+        const set = this.animation.registry.getSet(enemy.render.animationSetId);
+        this.animation.play(enemy, set?.clips.death ? 'death' : 'knockdown', true);
+        this.bus.emit('combat:ko', {
+          entityId: enemy.id,
+          killerId: this.player?.id ?? 'showroom_prop',
+        });
+      }
+    };
+
+    return {
+      onFurnitureSlamEnemy: (enemy, bonusDamage, stunSeconds, knockbackX) => {
+        applyEnemyImpact(enemy, bonusDamage, stunSeconds, knockbackX, false);
+      },
+      onWeaponHitEnemy: (enemy, damage, knockbackX, knockdown, calloutText, calloutColor) => {
+        applyEnemyImpact(enemy, damage, 0.45, knockbackX, knockdown);
+        this.basketball.spawnCallout(
+          calloutText,
+          enemy.position.x,
+          enemy.position.y + 228,
+          enemy.position.z,
+          calloutColor
+        );
+      },
+      onShowroomCallout: (text, x, y, z, color) => {
+        this.basketball.spawnCallout(text, x, y, z, color);
+      },
+      onCameraTrauma: (amount) => {
+        this.camera.addTrauma(amount);
       },
     };
   }
@@ -773,7 +1028,43 @@ export class GameEngine {
     }
 
     this.elapsedStageSeconds += dt;
-    if (this.isPlayerWallLeaning) {
+    if (this.isIntroStandup) {
+      this.introStandupElapsed += dt;
+      this.leanSmokeClock += dt;
+
+      // Trigger subtle ember spark & flick cue right as Richard flicks the butt (frame 7)
+      if (!this.introFlickSparked && this.introStandupElapsed >= 0.39) {
+        this.introFlickSparked = true;
+        this.audio.playCue('lighter_flick', 0.28);
+        this.particles.emitBurst(
+          { x: GameEngine.WALL_LEAN_POS.x + 62, y: 138, z: GameEngine.WALL_LEAN_POS.z },
+          8,
+          {
+            color: '#ff8a3d',
+            speedMin: 45,
+            speedMax: 150,
+            sizeMin: 1.8,
+            sizeMax: 3.6,
+            lifeMin: 0.22,
+            lifeMax: 0.48,
+            gravity: 340,
+            spreadY: 0.75,
+          }
+        );
+      }
+
+      if (this.introStandupElapsed >= GameEngine.INTRO_STANDUP_DURATION) {
+        this.isIntroStandup = false;
+        this.isPlayerWallLeaning = false;
+        if (this.player) {
+          this.player.position.x = GameEngine.WALL_LEAN_POS.x + 14;
+          this.player.position.z = GameEngine.WALL_LEAN_POS.z + 6;
+          this.player.facing = FacingDirection.Right;
+          this.animation.play(this.player, 'idle', true);
+        }
+        this.input.clearAll();
+      }
+    } else if (this.isPlayerWallLeaning) {
       this.leanSmokeClock += dt;
     }
     this.updateBreatherAndPerspective(dt);
@@ -829,6 +1120,25 @@ export class GameEngine {
     );
     this.integratePhysics(dt);
     this.basketball.update(dt, this.player, this.entities, this.particles, ballCallbacks);
+    if (this.velvetProps.isActive()) {
+      this.velvetProps.update(
+        dt,
+        this.player,
+        this.entities,
+        this.particles,
+        this.velvetRoomCallbacks
+      );
+    }
+    if (this.showroom.isActive()) {
+      this.showroom.update(
+        dt,
+        this.player,
+        this.entities,
+        this.particles,
+        (x, z) => this.levels.getGroundHeightAt(x, z),
+        this.showroomCallbacks
+      );
+    }
     this.animation.update(this.entities, dt);
     if (this.player && this.levels.getActiveLevel().id === 'confessions_alley') {
       this.raccoon.update(dt, this.player.position.x, this.elapsedStageSeconds, this.particles);
@@ -844,11 +1154,24 @@ export class GameEngine {
         spawnEnemies: (requests) => {
           this.breatherTimer = 0;
           this.breatherMessage = null;
+          let fromCurtains = false;
+          let fromBooths = false;
           for (let i = 0; i < requests.length; i++) {
             const spawned = this.enemies.registry.createEnemyEntity(requests[i]);
             if (spawned) {
+              spawned.position.y = this.levels.getGroundHeightAt(
+                spawned.position.x,
+                spawned.position.z
+              );
               this.entities.push(spawned);
+              if (this.showroom.isActive()) {
+                if (spawned.position.x >= 900) fromCurtains = true;
+                else fromBooths = true;
+              }
             }
+          }
+          if (this.showroom.isActive() && (fromCurtains || fromBooths)) {
+            this.showroom.triggerEmergenceFlash(fromCurtains, fromBooths);
           }
         },
         onAmbushTriggered: (ambush) => {
@@ -877,6 +1200,30 @@ export class GameEngine {
               this.player.position.z,
               '#f7c865'
             );
+          } else if (zone.id === 'zone_velvet_grand_entrance' && this.player) {
+            this.score += 800;
+            this.bus.emit('audio:cue', { cueId: 'ui_confirm', volume: 0.58 });
+            this.basketball.spawnCallout(
+              'DOORMEN DOWN! GRAND SHOWROOM ►',
+              Math.min(920, Math.max(360, this.player.position.x)),
+              250,
+              this.player.position.z,
+              '#f7c865'
+            );
+            this.breatherTimer = 6.0;
+            this.breatherMessage = 'Grand Entrance clear · Step through the Showroom archway';
+          } else if (zone.id === 'zone_velvet_grand_showroom' && this.player) {
+            this.score += 1500;
+            this.bus.emit('audio:cue', { cueId: 'ui_confirm', volume: 0.62 });
+            this.basketball.spawnCallout(
+              'SHOWROOM CLEARED! +1500',
+              Math.min(920, Math.max(360, this.player.position.x)),
+              255,
+              this.player.position.z,
+              '#f7c865'
+            );
+            this.breatherTimer = 6.5;
+            this.breatherMessage = 'Grand Showroom clear · Stage belongs to Richard';
           } else {
             this.bus.emit('audio:cue', { cueId: 'breather_hum', volume: 0.52 });
             if (this.player) {
@@ -907,13 +1254,14 @@ export class GameEngine {
       }
     }
 
-    // Prune defeated enemies in-place after their 4-frame death animation and fade-out finish
+    // Prune defeated enemies in-place after their death animation and fade-out finish
     for (let i = this.entities.length - 1; i >= 0; i--) {
       const entity = this.entities[i];
+      const despawnTime = entity.ai?.archetypeId === 'the_girl' ? 2.0 : 2.15;
       if (
         entity.kind === EntityKind.Enemy &&
         entity.combat.isDead &&
-        entity.combat.deathTimer >= 2.15
+        entity.combat.deathTimer >= despawnTime
       ) {
         this.entities.splice(i, 1);
       }
@@ -1236,8 +1584,14 @@ export class GameEngine {
     const infiniteAmmo = this.menus.getSettings().cheats.infiniteAmmo;
     const snap = this.input.getSnapshot();
 
-    // Opening screen: Richard leans against the brick wall by the LIVE MUSIC poster smoking
-    // until the player moves, jumps, attacks, or triggers an action.
+    // Hold player input cleanly while Richard flicks the butt and stands up off the wall
+    if (this.isIntroStandup) {
+      player.velocity.x = 0;
+      player.velocity.z = 0;
+      return;
+    }
+
+    // Fallback wall-lean release if leaning outside the intro sequence
     if (this.isPlayerWallLeaning) {
       const wantsToStepOff =
         Math.abs(snap.move.x) > 0.12 ||
@@ -1266,10 +1620,20 @@ export class GameEngine {
       player.facing = snap.move.x > 0 ? FacingDirection.Right : FacingDirection.Left;
     }
 
-    // Combat actions consume buffered presses; attacking while holding the basketball shoots it
+    // Combat actions consume buffered presses; attacking while holding basketball or showroom weapon uses it
     if (this.input.consumeBuffered(InputAction.HeavyAttack)) {
       if (this.basketball.isHeld()) {
         this.basketball.shootFromPlayer(player, this.particles);
+        this.animation.play(player, 'attack_heavy', true);
+      } else if (
+        this.showroom.isActive() &&
+        this.showroom.tryHandleWeaponPunch(
+          player,
+          this.entities,
+          this.particles,
+          this.showroomCallbacks
+        )
+      ) {
         this.animation.play(player, 'attack_heavy', true);
       } else if (this.combat.tryStartMove(player, 'heavy_strike')) {
         this.emitActionDust(player, GAME_CONFIG.PALETTE.crimson, 5);
@@ -1320,13 +1684,31 @@ export class GameEngine {
         entity.velocity.z *= drag;
       }
 
-      // Vertical elevation (jump arc & gravity)
+      // Vertical elevation (jump arc, gravity & elevated stage platforms)
+      const groundY = this.levels.getGroundHeightAt(entity.position.x, entity.position.z);
+
+      if (entity.grounded && entity.velocity.y === 0) {
+        if (groundY > entity.position.y) {
+          // Smoothly step up ramp/stage edge when elevation delta is climbable
+          if (groundY - entity.position.y <= 34) {
+            entity.position.y = groundY;
+          }
+        } else if (groundY < entity.position.y) {
+          // Walked off the elevated stage lip: descend smoothly under gravity
+          if (entity.position.y - groundY <= 18) {
+            entity.position.y = groundY;
+          } else {
+            entity.grounded = false;
+          }
+        }
+      }
+
       if (!entity.grounded || entity.velocity.y !== 0) {
         entity.position.y += entity.velocity.y * dt;
         entity.velocity.y -= GAME_CONFIG.GRAVITY * dt;
 
-        if (entity.position.y <= 0) {
-          entity.position.y = 0;
+        if (entity.position.y <= groundY && entity.velocity.y <= 0) {
+          entity.position.y = groundY;
           entity.velocity.y = 0;
           if (!entity.grounded) {
             entity.grounded = true;
@@ -1366,38 +1748,26 @@ export class GameEngine {
     );
     const activeEnemyCount = livingEnemies.length;
 
-    // Pick last hit living enemy, else nearest living enemy for the top-right Opponent Health Bar
+    // Show only the enemy that was last engaged by or with Richard
     let targetEnemy: GameEntity | null = null;
-    if (livingEnemies.length > 0) {
-      if (this.lastHitEnemyId) {
-        targetEnemy = livingEnemies.find((e) => e.id === this.lastHitEnemyId) ?? null;
-      }
+    if (this.lastHitEnemyId) {
+      targetEnemy =
+        this.entities.find(
+          (e) => e.kind === EntityKind.Enemy && e.id === this.lastHitEnemyId
+        ) ?? null;
       if (!targetEnemy) {
-        if (this.player) {
-          let bestDist = Infinity;
-          for (let i = 0; i < livingEnemies.length; i++) {
-            const e = livingEnemies[i];
-            const dist = Math.hypot(
-              e.position.x - this.player.position.x,
-              e.position.z - this.player.position.z
-            );
-            if (dist < bestDist) {
-              bestDist = dist;
-              targetEnemy = e;
-            }
-          }
-        } else {
-          targetEnemy = livingEnemies[0];
-        }
+        this.lastHitEnemyId = null;
       }
     }
 
     const showAdvanceCue =
-      level.id === 'confessions_alley' &&
+      (level.id === 'confessions_alley' || level.id === 'velvet_grand_entrance') &&
       !this.camera.isLocked() &&
       activeEnemyCount === 0 &&
       !this.levels.isStageCleared() &&
-      (this.raccoon.hasLedPlayerRight() || this.levels.getCompletedZoneCount() > 0);
+      (level.id === 'velvet_grand_entrance'
+        ? this.levels.getCompletedZoneCount() > 0
+        : this.raccoon.hasLedPlayerRight() || this.levels.getCompletedZoneCount() > 0);
 
     const perspective = this.player
       ? this.levels.getPerspectiveModeAt(this.player.position.x)

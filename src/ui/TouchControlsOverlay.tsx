@@ -29,8 +29,8 @@ const ACTION_PADS: ActionPadConfig[] = [
   },
   {
     action: InputAction.HeavyAttack,
-    label: 'Heavy Punch',
-    shortLabel: 'Heavy',
+    label: 'Punch',
+    shortLabel: 'Punch',
     accentClass: 'border-[#c83a32]/55 bg-[#261619]/85 active:bg-[#c83a32]',
     positionClass: 'right-2 bottom-20',
   },
@@ -173,7 +173,7 @@ export function TouchControlsOverlay({
         />
       </div>
 
-      {/* Right: Multi-touch Arcade Action Pad (Kick, Heavy, Jump + Cigarette Heal Button) */}
+      {/* Right: Multi-touch Arcade Action Pad (Kick, Punch, Jump + Cigarette Heal Button) */}
       <div className="pointer-events-none relative w-48 h-36 sm:w-52 sm:h-40">
         {ACTION_PADS.map((pad) => (
           <button

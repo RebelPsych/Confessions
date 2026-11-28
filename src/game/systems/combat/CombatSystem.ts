@@ -42,7 +42,14 @@ export class CombatSystem {
   }
 
   tryStartMove(entity: GameEntity, moveId: string): boolean {
-    if (entity.combat.isDead || entity.combat.isKnockedDown || entity.combat.hitstunTimer > 0) {
+    if (
+      entity.combat.isDead ||
+      entity.combat.isKnockedDown ||
+      entity.combat.hitstunTimer > 0 ||
+      entity.ai?.behaviorState === 'stagger' ||
+      entity.ai?.behaviorState === 'get_up' ||
+      entity.ai?.behaviorState === 'miss_recovery'
+    ) {
       return false;
     }
 
@@ -126,6 +133,14 @@ export class CombatSystem {
         if (combat.knockdownTimer <= 0 && entity.grounded && !combat.isDead) {
           combat.isKnockedDown = false;
           combat.invulnerableTimer = 0.55;
+          if (entity.ai?.archetypeId === 'the_junkie') {
+            // STATE 9 — GET_UP: play JNK_10 get-up animation before restoring combat control
+            entity.ai.behaviorState = 'get_up';
+            entity.ai.getUpTimer = 0.62;
+            entity.ai.stateTimer = 0.62;
+            entity.ai.hasAttackToken = false;
+            combat.invulnerableTimer = 0.66;
+          }
         }
       }
 
@@ -162,6 +177,37 @@ export class CombatSystem {
         }
 
         if (combat.moveElapsed >= totalDuration) {
+          const didHit = combat.hasHitTargets.size > 0;
+          if (entity.ai?.archetypeId === 'the_greaser') {
+            if (!didHit) {
+              const nextWhiffs = (entity.ai.consecutiveWhiffs ?? 0) + 1;
+              if (nextWhiffs >= 2) {
+                entity.ai.combatMood = 'MOOD_FRUSTRATED';
+                entity.ai.defendDisabledTimer = 3.0;
+                entity.ai.consecutiveWhiffs = 0;
+              } else {
+                entity.ai.consecutiveWhiffs = nextWhiffs;
+              }
+            } else {
+              entity.ai.consecutiveWhiffs = 0;
+            }
+          } else if (entity.ai?.archetypeId === 'the_junkie') {
+            entity.ai.lastAttackMissed = !didHit;
+          } else if (entity.kind === EntityKind.Player && !didHit && move.isHeavy) {
+            // Notify nearby Greasers that Richard whiffed a heavy punch so they can space/retreat or punish
+            for (let g = 0; g < entities.length; g++) {
+              const other = entities[g];
+              if (
+                other.kind === EntityKind.Enemy &&
+                !other.combat.isDead &&
+                other.ai?.archetypeId === 'the_greaser' &&
+                Math.abs(other.position.x - entity.position.x) <= 340
+              ) {
+                other.ai.playerWhiffedHeavyTimer = 0.85;
+              }
+            }
+          }
+
           combat.activeMoveId = null;
           combat.moveElapsed = 0;
           combat.hasHitTargets.clear();
@@ -234,8 +280,53 @@ export class CombatSystem {
         }
       }
 
+      // STATE_DEFEND (Forearm Guard): reduces incoming physical damage by 70% and prevents knockback/hitstun
+      const isForearmGuarding =
+        target.ai?.behaviorState === 'defend' &&
+        target.ai.defendType === 'guard' &&
+        !(cheats?.oneHitKill && attacker.kind === EntityKind.Player);
+
+      if (isForearmGuarding) {
+        const guardedDamage = Math.max(1, Math.round(move.damage * 0.3));
+        target.combat.hp = Math.max(0, target.combat.hp - guardedDamage);
+        target.render.hitFlashTimer = 0.06;
+        target.velocity.x = 0;
+        target.velocity.z = 0;
+
+        this.bus.emit('combat:hit', {
+          attackerId: attacker.id,
+          defenderId: target.id,
+          moveId: move.id,
+          damage: guardedDamage,
+          hitstopMs: Math.round(move.hitstopMs * 0.45),
+          shakeTrauma: move.shakeTrauma * 0.32,
+          impactPoint,
+        });
+
+        if (target.combat.hp <= 0) {
+          target.combat.isDead = true;
+          target.combat.deathTimer = 0;
+          target.combat.isKnockedDown = false;
+          target.combat.hitstunTimer = 0;
+          target.velocity.x = attacker.facing * 130;
+          target.velocity.z = 0;
+          const set = this.animation.registry.getSet(target.render.animationSetId);
+          this.animation.play(target, set?.clips.death ? 'death' : 'knockdown', true);
+          this.bus.emit('combat:ko', {
+            entityId: target.id,
+            killerId: attacker.id,
+          });
+        }
+        continue;
+      }
+
       attacker.combat.comboStep += 1;
       attacker.combat.comboResetTimer = 2.4;
+
+      if (attacker.ai?.archetypeId === 'the_greaser') {
+        attacker.ai.consecutiveWhiffs = 0;
+        attacker.ai.recentHitTimer = 3.2;
+      }
 
       if (move.focusGainOnHit) {
         attacker.combat.focus = Math.min(
@@ -252,21 +343,98 @@ export class CombatSystem {
           ? Math.max(move.damage, target.combat.hp)
           : move.damage;
 
+      const isGreaserTarget = target.ai?.archetypeId === 'the_greaser';
+      const isJunkieTarget = target.ai?.archetypeId === 'the_junkie';
+      const isGirlTarget = target.ai?.archetypeId === 'the_girl';
+      const isDoormanTarget = target.ai?.archetypeId === 'the_doorman';
+
       // Apply damage & reaction state
       target.combat.hp = Math.max(0, target.combat.hp - resolvedDamage);
       target.combat.activeMoveId = null;
-      target.combat.hitstunTimer = move.hitstunSeconds;
-      target.render.hitFlashTimer = 0.11;
-      target.velocity.x = attacker.facing * move.knockbackX;
-      if (move.knockbackY > 0) {
-        target.velocity.y = move.knockbackY;
-        target.grounded = false;
+
+      if (isGreaserTarget && target.ai) {
+        // STATE_HURT: brief 10-15 frame stagger (~0.17-0.21s) with anti-stunlock recovery snap
+        const poiseActive = (target.ai.antiStunlockTimer ?? 0) > 0;
+        target.combat.hitstunTimer = poiseActive
+          ? 0.16
+          : Math.min(0.21, Math.max(0.17, move.hitstunSeconds * 0.72));
+        target.ai.defendType = null;
+        target.ai.antiStunlockTimer = 0.55;
+        if (poiseActive) {
+          target.ai.defendCooldown = Math.min(target.ai.defendCooldown ?? 0, 0.05);
+        }
+        target.velocity.x = attacker.facing * Math.min(185, move.knockbackX * 0.78);
+      } else if (isDoormanTarget && target.ai) {
+        // Heavyweight suited Doorman poise: absorbs light hits with tighter stagger, launches on heavy blows
+        const heavyImpact = move.isHeavy || move.knocksDown;
+        target.combat.hitstunTimer = heavyImpact
+          ? Math.max(0.28, move.hitstunSeconds)
+          : Math.min(0.22, move.hitstunSeconds * 0.85);
+        target.velocity.x = attacker.facing * (heavyImpact ? Math.max(210, move.knockbackX) : move.knockbackX * 0.72);
+        if (move.knockbackY > 0) {
+          target.velocity.y = move.knockbackY * 0.85;
+          target.grounded = false;
+        }
+        if (move.knocksDown && target.combat.hp > 0) {
+          target.combat.isKnockedDown = true;
+          target.combat.knockdownTimer = 0.82;
+        }
+      } else if (isGirlTarget && target.ai) {
+        // GIRL_ENEMY: 100% interruptible on ANY player hit -> DAMAGE_STAGGER (0.3s) + 80px post-stagger back-step
+        target.ai.hasAggro = true;
+        target.ai.hasAttackToken = false;
+        target.ai.isSprinting = false;
+        target.ai.comboQueue = [];
+        target.ai.retreatDistanceRemaining = 80;
+        target.combat.hitstunTimer = 0.3;
+        target.velocity.x = attacker.facing * Math.min(200, Math.max(125, move.knockbackX * 0.85));
+        if (move.knockbackY > 0) {
+          target.velocity.y = move.knockbackY;
+          target.grounded = false;
+        }
+      } else if (isJunkieTarget && target.ai) {
+        // ENEMY_JUNKIE_01 (low defense 15/100): hit reaction (JNK_07), stagger (JNK_08), & knockdown (JNK_09)
+        target.ai.isSprinting = false;
+        target.ai.scrambleStep = 0;
+        target.ai.hasAttackToken = false;
+        target.ai.hitChainDecayTimer = 1.65;
+        const nextChain = (target.ai.consecutiveHitsTaken ?? 0) + 1;
+        target.ai.consecutiveHitsTaken = nextChain;
+
+        target.velocity.x = attacker.facing * move.knockbackX;
+        if (move.knockbackY > 0) {
+          target.velocity.y = move.knockbackY;
+          target.grounded = false;
+        }
+
+        if ((move.knocksDown || nextChain >= 4) && target.combat.hp > 0) {
+          target.combat.isKnockedDown = true;
+          target.combat.knockdownTimer = 0.92;
+          target.combat.hitstunTimer = 0;
+          target.ai.staggerTimer = 0;
+          target.ai.consecutiveHitsTaken = 0;
+        } else if ((move.isHeavy || nextChain >= 2) && target.combat.hp > 0) {
+          // Brief impact flinch (JNK_07) flowing into STAGGER (JNK_08) interrupting actions
+          target.combat.hitstunTimer = 0.22;
+          target.ai.staggerTimer = 0.42;
+          target.ai.consecutiveHitsTaken = nextChain >= 2 ? 0 : nextChain;
+        } else {
+          target.combat.hitstunTimer = Math.max(0.24, move.hitstunSeconds);
+        }
+      } else {
+        target.combat.hitstunTimer = move.hitstunSeconds;
+        target.velocity.x = attacker.facing * move.knockbackX;
+        if (move.knockbackY > 0) {
+          target.velocity.y = move.knockbackY;
+          target.grounded = false;
+        }
+        if (move.knocksDown && target.combat.hp > 0) {
+          target.combat.isKnockedDown = true;
+          target.combat.knockdownTimer = 0.85;
+        }
       }
 
-      if (move.knocksDown && target.combat.hp > 0) {
-        target.combat.isKnockedDown = true;
-        target.combat.knockdownTimer = 0.85;
-      }
+      target.render.hitFlashTimer = 0.11;
 
       this.bus.emit('combat:hit', {
         attackerId: attacker.id,
@@ -288,6 +456,12 @@ export class CombatSystem {
         target.combat.hitstunTimer = 0;
         target.velocity.x = attacker.facing * Math.max(150, move.knockbackX * 0.7);
         target.velocity.z = 0;
+        if (isGirlTarget) {
+          // GIRL_ENEMY KNOCKDOWN & DEATH: launched backward slightly into airborne fall before hitting ground
+          target.velocity.x = attacker.facing * 195;
+          target.velocity.y = 175;
+          target.grounded = false;
+        }
         const set = this.animation.registry.getSet(target.render.animationSetId);
         this.animation.play(target, set?.clips.death ? 'death' : 'knockdown', true);
         this.bus.emit('combat:ko', {

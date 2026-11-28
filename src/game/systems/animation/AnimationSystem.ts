@@ -83,6 +83,88 @@ export class AnimationSystem {
       return;
     }
 
+    if (entity.ai) {
+      const set = this.registry.getSet(entity.render.animationSetId);
+      if (entity.ai.behaviorState === 'get_up' && set?.clips.get_up) {
+        this.play(entity, 'get_up');
+        return;
+      }
+      if (entity.ai.behaviorState === 'stagger' && set?.clips.stagger) {
+        this.play(entity, 'stagger');
+        return;
+      }
+      if (entity.ai.behaviorState === 'miss_recovery' && set?.clips.junkie_miss_recovery) {
+        this.play(entity, 'junkie_miss_recovery');
+        return;
+      }
+      if (entity.ai.behaviorState === 'defend') {
+        const defendClip = entity.ai.defendType === 'roll' ? 'defend_roll' : 'defend_guard';
+        if (set?.clips[defendClip]) {
+          this.play(entity, defendClip);
+          return;
+        }
+      }
+      if (entity.ai.behaviorState === 'taunt' && set?.clips.taunt) {
+        this.play(entity, 'taunt');
+        return;
+      }
+      if (entity.ai.behaviorState === 'feint' && set?.clips.feint) {
+        this.play(entity, 'feint');
+        return;
+      }
+      if (entity.ai.behaviorState === 'recover' && set?.clips.recover) {
+        this.play(entity, 'recover');
+        return;
+      }
+      if (entity.ai.behaviorState === 'glance_back' && set?.clips.glance_back) {
+        this.play(entity, 'glance_back');
+        return;
+      }
+      if (entity.ai.behaviorState === 'scramble') {
+        const speed = Math.hypot(entity.velocity.x, entity.velocity.z);
+        if (speed > 10 && set?.clips.run) {
+          this.play(entity, 'run');
+          return;
+        }
+        if (entity.ai.desperationActive && set?.clips.idle_desperate) {
+          this.play(entity, 'idle_desperate');
+          return;
+        }
+      }
+      if (entity.ai.behaviorState === 'retreat') {
+        if (set?.clips.retreat) {
+          this.play(entity, 'retreat');
+          return;
+        }
+        if (set?.clips.run) {
+          this.play(entity, 'run');
+          return;
+        }
+      }
+      if (
+        entity.ai.behaviorState === 'windup' &&
+        entity.ai.queuedMoveId === 'greaser_haymaker' &&
+        set?.clips.haymaker_windup
+      ) {
+        this.play(entity, 'haymaker_windup');
+        return;
+      }
+      if (entity.ai.isSprinting && set?.clips.run) {
+        const speed = Math.hypot(entity.velocity.x, entity.velocity.z);
+        if (speed > 20) {
+          this.play(entity, 'run');
+          return;
+        }
+      }
+      if (entity.ai.desperationActive && set?.clips.idle_desperate) {
+        const speed = Math.hypot(entity.velocity.x, entity.velocity.z);
+        if (speed <= 4) {
+          this.play(entity, 'idle_desperate');
+          return;
+        }
+      }
+    }
+
     const speed = Math.hypot(entity.velocity.x, entity.velocity.z);
     if (speed > 4) {
       this.play(entity, 'walk');

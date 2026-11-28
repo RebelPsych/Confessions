@@ -1,6 +1,65 @@
 import { STAGE_ASSET_IDS } from '../../characters/stageAssets';
 import { FacingDirection } from '../../core/types';
-import { LevelDefinition } from './LevelTypes';
+import { LevelDefinition, LevelSelectEntry } from './LevelTypes';
+
+export const LEVEL_SELECT_ENTRIES: readonly LevelSelectEntry[] = [
+  {
+    id: 'select_confessions_alley',
+    stageId: 'confessions_alley',
+    name: 'Confessions Alley',
+    subtitle: 'Outside Confessions',
+    previewSrc: '/src/assets/images/stage_tile_0.jpg',
+    spawnX: 486,
+    spawnZ: 632,
+  },
+  {
+    id: 'select_straight_street',
+    stageId: 'confessions_alley',
+    name: 'Lower Street',
+    subtitle: 'Straight Street Ambush',
+    previewSrc: '/src/assets/images/straight_street_section_1795861506589.jpg',
+    spawnX: 5220,
+    spawnZ: 650,
+  },
+  {
+    id: 'select_basketball_court',
+    stageId: 'basketball_court_minigame',
+    name: 'Basketball Court',
+    subtitle: 'Street Court Brawl',
+    previewSrc: '/src/assets/images/basketball_court_arena.png',
+    spawnX: 295,
+    spawnZ: 612,
+  },
+  {
+    id: 'select_velvet_exterior',
+    stageId: 'confessions_alley',
+    name: 'Velvet Lounge Doors',
+    subtitle: '2D Neon Sidewalk',
+    previewSrc: '/src/assets/images/stage_tile_5.jpg',
+    spawnX: 6540,
+    spawnZ: 644,
+  },
+  {
+    id: 'select_velvet_entrance',
+    stageId: 'velvet_grand_entrance',
+    name: 'Grand Entrance',
+    subtitle: 'Velvet Room · Screen 1',
+    previewSrc: '/assets/aistudio/1795864352349_555d98e7.jpg',
+    spawnX: 168,
+    spawnZ: 618,
+    cropBottomCaption: true,
+  },
+  {
+    id: 'select_velvet_showroom',
+    stageId: 'velvet_grand_showroom',
+    name: 'Grand Showroom',
+    subtitle: 'Velvet Room · Screen 2',
+    previewSrc: '/assets/aistudio/1795864389001_c1e4a3db.jpg',
+    spawnX: 168,
+    spawnZ: 616,
+    cropBottomCaption: true,
+  },
+];
 
 /**
  * Extensible LevelRegistry holding stage configurations:
@@ -11,6 +70,8 @@ import { LevelDefinition } from './LevelTypes';
  *    flat 2D side-view showdown outside The Velvet Lounge entrance.
  * 2. `basketball_court_minigame`: Standalone street basketball court mini-game
  *    entered through the break in the chain-link fence.
+ * 3. `velvet_grand_entrance`: Screen 1 of The Velvet Room (black marble foyer & Doormen).
+ * 4. `velvet_grand_showroom`: Screen 2 of The Velvet Room (elevated stage, tables & brawl).
  */
 export class LevelRegistry {
   private levels = new Map<string, LevelDefinition>();
@@ -18,6 +79,8 @@ export class LevelRegistry {
   constructor() {
     this.registerLevel(createConfessionsAlleyStage());
     this.registerLevel(createBasketballCourtMiniGame());
+    this.registerLevel(createVelvetGrandEntranceStage());
+    this.registerLevel(createVelvetGrandShowroomStage());
   }
 
   registerLevel(level: LevelDefinition): void {
@@ -43,7 +106,7 @@ function createConfessionsAlleyStage(): LevelDefinition {
     title: 'Confessions to Velvet Lounge',
     subtitle: 'Confessions Alley, Fenced Court & The Velvet Lounge',
     worldWidth: 7680,
-    worldHeight: 980,
+    worldHeight: 720,
     floorZMin: 458,
     floorZMax: 702,
     floorProfile: [
@@ -60,14 +123,11 @@ function createConfessionsAlleyStage(): LevelDefinition {
       { x: 4536, zMin: 458, zMax: 702 },
       { x: 4714, zMin: 458, zMax: 702 },
       { x: 4718, zMin: 528, zMax: 702 },
-      { x: 5120, zMin: 528, zMax: 720 },
-      { x: 5240, zMin: 576, zMax: 748 },
-      { x: 5450, zMin: 635, zMax: 842 },
-      { x: 5700, zMin: 748, zMax: 956 },
-      { x: 5950, zMin: 788, zMax: 964 },
-      { x: 6340, zMin: 816, zMax: 964 },
-      { x: 6480, zMin: 868, zMax: 964 },
-      { x: 7680, zMin: 868, zMax: 964 },
+      { x: 5120, zMin: 540, zMax: 702 },
+      { x: 5200, zMin: 566, zMax: 702 },
+      { x: 6400, zMin: 566, zMax: 702 },
+      { x: 6480, zMin: 608, zMax: 702 },
+      { x: 7680, zMin: 608, zMax: 702 },
     ],
     /**
      * Signature 2.5D -> 2D scene switch as Richard steps onto the flat front sidewalk
@@ -78,7 +138,7 @@ function createConfessionsAlleyStage(): LevelDefinition {
         minX: 6480,
         maxX: 7680,
         mode: '2d',
-        laneZ: 904,
+        laneZ: 644,
       },
     ],
     obstacles: [
@@ -143,8 +203,8 @@ function createConfessionsAlleyStage(): LevelDefinition {
         label: 'Velvet Lounge Trash Can',
         minX: 7548,
         maxX: 7680,
-        minZ: 850,
-        maxZ: 960,
+        minZ: 590,
+        maxZ: 700,
       },
     ],
     portals: [
@@ -158,6 +218,19 @@ function createConfessionsAlleyStage(): LevelDefinition {
         maxZ: 506,
         targetLevelId: 'basketball_court_minigame',
         targetSpawn: { x: 295, y: 0, z: 612 },
+        targetFacing: FacingDirection.Right,
+        requireUnlocked: true,
+      },
+      {
+        id: 'portal_to_velvet_room',
+        label: 'VELVET ROOM',
+        hintDirection: 'up',
+        minX: 6930,
+        maxX: 7110,
+        minZ: 590,
+        maxZ: 702,
+        targetLevelId: 'velvet_grand_entrance',
+        targetSpawn: { x: 168, y: 0, z: 618 },
         targetFacing: FacingDirection.Right,
         requireUnlocked: true,
       },
@@ -210,13 +283,13 @@ function createConfessionsAlleyStage(): LevelDefinition {
         worldX: 5120,
         worldY: 0,
         width: 1280,
-        height: 980,
+        height: 720,
       },
       {
         id: 'panel_master_5',
         assetId: STAGE_ASSET_IDS.masterTile5,
         worldX: 6400,
-        worldY: 0,
+        worldY: -260,
         width: 1280,
         height: 980,
       },
@@ -232,8 +305,8 @@ function createConfessionsAlleyStage(): LevelDefinition {
         cameraLockY: 0,
         waves: [
           [
-            { archetypeId: 'the_girl', x: 2340, z: 622, facing: -1 },
-            { archetypeId: 'the_junkie', x: 2440, z: 678, facing: -1 },
+            { archetypeId: 'the_greaser', x: 2340, z: 626, facing: -1 },
+            { archetypeId: 'the_girl', x: 2430, z: 676, facing: -1 },
           ],
         ],
       },
@@ -248,7 +321,7 @@ function createConfessionsAlleyStage(): LevelDefinition {
           [
             { archetypeId: 'the_junkie', x: 3360, z: 618, facing: -1 },
             { archetypeId: 'the_girl', x: 2290, z: 652, facing: 1 },
-            { archetypeId: 'the_girl', x: 3420, z: 678, facing: -1 },
+            { archetypeId: 'the_greaser', x: 3420, z: 678, facing: -1 },
           ],
         ],
       },
@@ -269,15 +342,15 @@ function createConfessionsAlleyStage(): LevelDefinition {
       },
       {
         id: 'zone_lower_street',
-        label: 'Lower Alley · Neon Descent',
+        label: 'Neon Strip · Straight Street',
         triggerX: 5520,
         cameraLockMinX: 5120,
         cameraLockMaxX: 6400,
-        cameraLockY: 260,
+        cameraLockY: 0,
         waves: [
           [
-            { archetypeId: 'the_girl', x: 6180, z: 845, facing: -1 },
-            { archetypeId: 'the_junkie', x: 6280, z: 910, facing: -1 },
+            { archetypeId: 'the_greaser', x: 6170, z: 618, facing: -1 },
+            { archetypeId: 'the_junkie', x: 6280, z: 676, facing: -1 },
           ],
         ],
       },
@@ -287,17 +360,16 @@ function createConfessionsAlleyStage(): LevelDefinition {
         triggerX: 6840,
         cameraLockMinX: 6400,
         cameraLockMaxX: 7680,
-        cameraLockY: 260,
+        cameraLockY: 0,
         waves: [
           [
-            { archetypeId: 'the_girl', x: 7440, z: 904, facing: -1 },
-            { archetypeId: 'the_junkie', x: 6520, z: 904, facing: 1 },
-            { archetypeId: 'knife_punk', x: 7510, z: 904, facing: -1 },
+            { archetypeId: 'the_greaser', x: 7430, z: 644, facing: -1 },
+            { archetypeId: 'the_junkie', x: 6520, z: 644, facing: 1 },
+            { archetypeId: 'knife_punk', x: 7510, z: 644, facing: -1 },
           ],
         ],
       },
     ],
-    stageExitX: 7160,
   };
 }
 
@@ -398,6 +470,252 @@ function createBasketballCourtMiniGame(): LevelDefinition {
           calloutText: 'KNIFE PUNK ENTERS!',
           audioCueId: 'knife_draw',
           spawns: [{ archetypeId: 'knife_punk', x: 1159, z: 626, facing: -1 }],
+        },
+      },
+    ],
+  };
+}
+
+/**
+ * STAGE: THE VELVET ROOM — SCREEN 1: GRAND ENTRANCE
+ * - Richard enters from the left through the large ornate double doors.
+ * - Black marble floor, deep crimson velvet walls, gold-trimmed columns, giant crystal chandelier,
+ *   coat check, reception podium with hostess, decorative gold mirror, and open archway revealing
+ *   the Grand Showroom in the background.
+ * - Two suited Doormen become hostile and defend the foyer.
+ * - Foreground crimson velvet ropes & brass stanchions layer in front of combat for theatrical depth.
+ * - Right archway hallway stays open & empty for layering in the next Velvet Lounge screen.
+ */
+function createVelvetGrandEntranceStage(): LevelDefinition {
+  return {
+    id: 'velvet_grand_entrance',
+    title: 'The Velvet Room · Grand Entrance',
+    subtitle: 'Black Marble Foyer · Hostile Doormen & Grand Showroom Archway',
+    worldWidth: 1280,
+    worldHeight: 720,
+    floorZMin: 516,
+    floorZMax: 690,
+    floorProfile: [
+      { x: 0, zMin: 636, zMax: 690 },
+      { x: 218, zMin: 560, zMax: 690 },
+      { x: 300, zMin: 516, zMax: 690 },
+      { x: 940, zMin: 516, zMax: 690 },
+      { x: 1125, zMin: 564, zMax: 690 },
+      { x: 1280, zMin: 606, zMax: 690 },
+    ],
+    obstacles: [
+      {
+        id: 'obs_velvet_reception_podium',
+        label: 'Reception Podium',
+        minX: 512,
+        maxX: 612,
+        minZ: 510,
+        maxZ: 562,
+      },
+      {
+        id: 'obs_velvet_foreground_settee',
+        label: 'Foreground Velvet Settee',
+        minX: 808,
+        maxX: 1134,
+        minZ: 668,
+        maxZ: 720,
+      },
+      {
+        id: 'obs_velvet_foreground_palm',
+        label: 'Foreground Potted Palm',
+        minX: 1166,
+        maxX: 1280,
+        minZ: 652,
+        maxZ: 720,
+      },
+    ],
+    foregroundVelvetRopes: true,
+    nextLayeredScreen: {
+      assetId: STAGE_ASSET_IDS.velvetGrandShowroom,
+      archwayBounds: { x: 938, y: 92, width: 306, height: 552 },
+      label: 'GRAND SHOWROOM',
+    },
+    portals: [
+      {
+        id: 'portal_velvet_to_street',
+        label: 'STREET',
+        hintDirection: 'left',
+        minX: 0,
+        maxX: 84,
+        minZ: 575,
+        maxZ: 692,
+        targetLevelId: 'confessions_alley',
+        targetSpawn: { x: 6810, y: 0, z: 644 },
+        targetFacing: FacingDirection.Left,
+        requireUnlocked: true,
+      },
+      {
+        id: 'portal_entrance_to_showroom',
+        label: 'GRAND SHOWROOM',
+        hintDirection: 'right',
+        minX: 1090,
+        maxX: 1280,
+        minZ: 530,
+        maxZ: 690,
+        targetLevelId: 'velvet_grand_showroom',
+        targetSpawn: { x: 168, y: 0, z: 616 },
+        targetFacing: FacingDirection.Right,
+        requireUnlocked: true,
+      },
+    ],
+    playerSpawn: {
+      x: 168,
+      y: 0,
+      z: 618,
+    },
+    backgroundPanels: [
+      {
+        id: 'panel_velvet_grand_entrance',
+        assetId: STAGE_ASSET_IDS.velvetGrandEntrance,
+        worldX: 0,
+        worldY: 0,
+        width: 1280,
+        height: 720,
+      },
+    ],
+    parallaxLayers: [],
+    encounterZones: [
+      {
+        id: 'zone_velvet_grand_entrance',
+        label: 'The Velvet Room · Grand Entrance',
+        triggerX: 185,
+        cameraLockMinX: 0,
+        cameraLockMaxX: 1280,
+        cameraLockY: 0,
+        waves: [
+          [
+            { archetypeId: 'the_doorman', x: 695, z: 590, facing: -1 },
+            { archetypeId: 'the_doorman', x: 920, z: 640, facing: -1 },
+          ],
+        ],
+      },
+    ],
+  };
+}
+
+/**
+ * STAGE: THE VELVET ROOM — SCREEN 2: GRAND SHOWROOM
+ * - Main entertainment floor with large elevated performance stage (3 brass dance poles,
+ *   heavy red velvet curtains, purple/blue/crimson spotlights, NO dancers on stage).
+ * - Three-tier table depth: background curved leather booths & patron tables, midground
+ *   interactive overturnable round cocktail tables, and foreground tables/chairs/champagne buckets.
+ * - Enemies emerge from behind red velvet curtains & leather booths; bottles & chairs act as
+ *   pickupable weapons, and enemies can be slammed into tables, booths, DJ booth & champagne stations.
+ */
+function createVelvetGrandShowroomStage(): LevelDefinition {
+  return {
+    id: 'velvet_grand_showroom',
+    title: 'The Velvet Room · Grand Showroom',
+    subtitle: 'Elevated Performance Stage · Overturnable Tables & Lounge Brawl',
+    worldWidth: 1280,
+    worldHeight: 720,
+    floorZMin: 472,
+    floorZMax: 682,
+    floorProfile: [
+      { x: 0, zMin: 562, zMax: 682 },
+      { x: 255, zMin: 518, zMax: 682 },
+      { x: 455, zMin: 504, zMax: 682 },
+      { x: 855, zMin: 504, zMax: 682 },
+      { x: 890, zMin: 472, zMax: 682 },
+      { x: 1280, zMin: 472, zMax: 682 },
+    ],
+    obstacles: [
+      {
+        id: 'obs_showroom_champagne_station',
+        label: 'Champagne Service Station',
+        minX: 1012,
+        maxX: 1126,
+        minZ: 596,
+        maxZ: 644,
+        height: 46,
+      },
+      {
+        id: 'obs_showroom_fg_palm',
+        label: 'Foreground Potted Palm',
+        minX: 1170,
+        maxX: 1280,
+        minZ: 640,
+        maxZ: 720,
+      },
+    ],
+    elevatedPlatforms: [
+      {
+        id: 'stage_velvet_performance_deck',
+        label: 'Grand Performance Stage',
+        minX: 882,
+        maxX: 1265,
+        minZ: 472,
+        maxZ: 590,
+        elevationY: 56,
+        rampWidthX: 52,
+      },
+    ],
+    grandShowroomStage: true,
+    foregroundShowroomTables: true,
+    portals: [
+      {
+        id: 'portal_showroom_to_entrance',
+        label: 'ENTRANCE',
+        hintDirection: 'left',
+        minX: 0,
+        maxX: 92,
+        minZ: 558,
+        maxZ: 682,
+        targetLevelId: 'velvet_grand_entrance',
+        targetSpawn: { x: 1015, y: 0, z: 615 },
+        targetFacing: FacingDirection.Left,
+        requireUnlocked: true,
+      },
+    ],
+    playerSpawn: {
+      x: 168,
+      y: 0,
+      z: 616,
+    },
+    backgroundPanels: [
+      {
+        id: 'panel_velvet_grand_showroom',
+        assetId: STAGE_ASSET_IDS.velvetGrandShowroom,
+        worldX: 0,
+        worldY: 0,
+        width: 1280,
+        height: 720,
+      },
+    ],
+    parallaxLayers: [],
+    encounterZones: [
+      {
+        id: 'zone_velvet_grand_showroom',
+        label: 'The Velvet Room · Grand Showroom',
+        triggerX: 195,
+        cameraLockMinX: 0,
+        cameraLockMaxX: 1280,
+        cameraLockY: 0,
+        waves: [
+          [
+            // Wave 1: Emerge from behind curved leather booths & red velvet stage curtains
+            { archetypeId: 'the_doorman', x: 1045, z: 545, facing: -1 },
+            { archetypeId: 'the_girl', x: 520, z: 522, facing: -1 },
+            { archetypeId: 'the_greaser', x: 760, z: 536, facing: -1 },
+          ],
+          [
+            // Wave 2: Curtain ambush onto elevated stage + booth enforcers
+            { archetypeId: 'the_doorman', x: 1110, z: 528, facing: -1 },
+            { archetypeId: 'knife_punk', x: 970, z: 560, facing: -1 },
+            { archetypeId: 'the_doorman', x: 355, z: 528, facing: 1 },
+            { archetypeId: 'the_girl', x: 690, z: 526, facing: -1 },
+          ],
+        ],
+        midWaveAmbush: {
+          defeatCount: 2,
+          calloutText: 'CURTAIN AMBUSH!',
+          audioCueId: 'knife_draw',
+          spawns: [{ archetypeId: 'the_junkie', x: 1140, z: 542, facing: -1 }],
         },
       },
     ],

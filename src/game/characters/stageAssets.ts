@@ -8,6 +8,8 @@ export const STAGE_ASSET_IDS = {
   masterTile4: 'stage_master_tile_4',
   masterTile5: 'stage_master_tile_5',
   alleyBasketballCourt: 'stage_alley_basketball_court',
+  velvetGrandEntrance: 'stage_velvet_grand_entrance',
+  velvetGrandShowroom: 'stage_velvet_grand_showroom',
   raccoonSheet: 'prop_raccoon_escape_sheet',
 } as const;
 
@@ -22,7 +24,7 @@ export const RACCOON_SPRITE_CONFIG = {
  * Registers the unified, color-harmonized continuous panorama tiles
  * (Confessions -> Loading Dock -> Overpass -> Cross-Street -> Fenced Court Descent ->
  * Lower Street -> The Velvet Lounge Entrance), the standalone Basketball Court arena,
- * and the isolated 6-frame raccoon sheet.
+ * The Velvet Room screens, and the isolated 6-frame raccoon sheet.
  */
 export function registerStageAssets(assets: AssetRegistry): void {
   void assets.registerBatch([
@@ -48,7 +50,7 @@ export function registerStageAssets(assets: AssetRegistry): void {
     },
     {
       id: STAGE_ASSET_IDS.masterTile4,
-      src: '/src/assets/images/stage_tile_4.jpg',
+      src: '/src/assets/images/straight_street_section_1795861506589.jpg',
       category: 'environment',
     },
     {
@@ -60,6 +62,18 @@ export function registerStageAssets(assets: AssetRegistry): void {
       id: STAGE_ASSET_IDS.alleyBasketballCourt,
       src: '/src/assets/images/basketball_court_arena.png',
       category: 'environment',
+    },
+    {
+      id: STAGE_ASSET_IDS.velvetGrandEntrance,
+      src: '/assets/aistudio/1795864352349_555d98e7.jpg',
+      category: 'environment',
+      sourceCropBottomRatio: 84 / 1536,
+    },
+    {
+      id: STAGE_ASSET_IDS.velvetGrandShowroom,
+      src: '/assets/aistudio/1795864389001_c1e4a3db.jpg',
+      category: 'environment',
+      sourceCropBottomRatio: 84 / 1536,
     },
     {
       id: STAGE_ASSET_IDS.raccoonSheet,

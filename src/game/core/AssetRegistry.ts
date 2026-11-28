@@ -16,6 +16,16 @@ export interface SpriteSheetProcessingConfig {
    */
   removeExteriorWhiteBackground?: boolean;
   /**
+   * Removes contiguous exterior matte matching the sampled corner background color
+   * (supports warm gray or tinted matte sheets in addition to pure white).
+   */
+  removeExteriorBorderColor?: boolean;
+  /**
+   * Strips flat un-inked light-gray studio drop-shadow ovals beneath character boots
+   * so dynamic 2.5D floor shadows render cleanly.
+   */
+  stripGrayGroundShadow?: boolean;
+  /**
    * Aligns every frame's lowest opaque pixel to a shared ground baseline and
    * consistent horizontal center, outputting a clean equally sized horizontal strip.
    */
@@ -27,8 +37,14 @@ export interface SpriteSheetProcessingConfig {
    *   extended poses (like punches) are never clipped at uniform grid lines
    * - 'islands_2d': extract 2D connected opaque sprite islands with exact pixel masking
    *   (supports overhanging limbs and vertically stacked poses like death falls)
+   * - 'grid': slice an explicit gridCols x gridRows sprite sheet in row-major order
+   *   while preserving detached props/particles inside each cell (e.g. flicked cigarette)
    */
-  frameDetection?: 'equal' | 'content_gaps' | 'islands_2d';
+  frameDetection?: 'equal' | 'content_gaps' | 'islands_2d' | 'grid';
+  /** Number of columns when frameDetection === 'grid' */
+  gridCols?: number;
+  /** Number of rows when frameDetection === 'grid' */
+  gridRows?: number;
   /**
    * Horizontal registration anchor when normalizeGroundAnchor is enabled:
    * - 'slice_center': preserves artist alignment relative to each slice's center
@@ -43,6 +59,12 @@ export interface SpriteSheetProcessingConfig {
    * - 'row_first': row-major reading order for multi-row grids (e.g. 2x3 sheets)
    */
   islandSortOrder?: 'column_first' | 'row_first';
+  /**
+   * Optional explicit horizontal row count for multi-row sheets (e.g., 3 rows for
+   * 6+8+6 or 6+6+5 sheets, 2 rows for 5+6 knockdown/get-up sheets) so airborne and
+   * lying-flat frames always sort deterministically into their exact row order.
+   */
+  rowBandCount?: number;
 }
 
 export interface IllustratedAssetMetadata {
@@ -57,6 +79,8 @@ export interface IllustratedAssetMetadata {
   /** Optional pivot normalized 0..1 (default bottom-center: 0.5, 1.0) */
   pivotX?: number;
   pivotY?: number;
+  /** Optional bottom crop ratio (0..0.5) to trim caption bars on environment plates */
+  sourceCropBottomRatio?: number;
   /** Optional sprite sheet slicing & ground-anchor normalization config */
   spriteSheet?: SpriteSheetProcessingConfig;
 }
@@ -142,14 +166,17 @@ export class AssetRegistry {
             resolve(entry);
           }, isPlayerOrOpening);
         } else {
-          // Pre-scale oversized wide environment plates once to 1280px width so drawImage is a fast 1:1 blit
+          // Pre-scale oversized wide environment plates (or crop caption bars) once to 1280px width
+          // so drawImage is a fast 1:1 blit with zero letterboxing or caption bars
+          const cropBottomRatio = Math.max(0, Math.min(0.4, meta.sourceCropBottomRatio ?? 0));
           if (
             meta.category === 'environment' &&
             typeof document !== 'undefined' &&
-            image.naturalWidth > 1280
+            (image.naturalWidth > 1280 || cropBottomRatio > 0)
           ) {
-            const targetW = 1280;
-            const targetH = Math.max(1, Math.round(image.naturalHeight * (targetW / image.naturalWidth)));
+            const srcCropH = Math.max(1, Math.round(image.naturalHeight * (1 - cropBottomRatio)));
+            const targetW = Math.min(1280, image.naturalWidth);
+            const targetH = Math.max(1, Math.round(srcCropH * (targetW / image.naturalWidth)));
             const plateCanvas = document.createElement('canvas');
             plateCanvas.width = targetW;
             plateCanvas.height = targetH;
@@ -157,7 +184,17 @@ export class AssetRegistry {
             if (plateCtx) {
               plateCtx.imageSmoothingEnabled = true;
               plateCtx.imageSmoothingQuality = 'medium';
-              plateCtx.drawImage(image, 0, 0, targetW, targetH);
+              plateCtx.drawImage(
+                image,
+                0,
+                0,
+                image.naturalWidth,
+                srcCropH,
+                0,
+                0,
+                targetW,
+                targetH
+              );
               entry.image = plateCanvas;
               entry.frameWidth = targetW;
               entry.frameHeight = targetH;
@@ -243,7 +280,10 @@ export class AssetRegistry {
     // for 4x faster mobile processing & 4x lower memory with zero visible quality loss
     const rawRenderScale = entry.meta.renderScale ?? 1;
     const preScale =
-      rawRenderScale > 0 && rawRenderScale <= 0.55 && Math.max(srcW, srcH) > 900 ? 0.5 : 1;
+      (rawRenderScale > 0 && rawRenderScale <= 0.55 && Math.max(srcW, srcH) > 900) ||
+      Math.max(srcW, srcH) > 2000
+        ? 0.5
+        : 1;
     const workW = Math.max(1, Math.round(srcW * preScale));
     const workH = Math.max(1, Math.round(srcH * preScale));
     if (preScale !== 1) {
@@ -257,18 +297,26 @@ export class AssetRegistry {
     const workCtx = workCanvas.getContext('2d', { willReadFrequently: true });
     if (!workCtx) return;
 
-    workCtx.imageSmoothingEnabled = preScale !== 1;
+    // Avoid bilinearly blurring exterior matte into dark ink outlines before matte removal
+    const removesMatte = Boolean(
+      config.removeExteriorWhiteBackground || config.removeExteriorBorderColor
+    );
+    workCtx.imageSmoothingEnabled = preScale !== 1 && !removesMatte;
     workCtx.imageSmoothingQuality = 'medium';
     workCtx.drawImage(sourceImg, 0, 0, workW, workH);
     const imgData = workCtx.getImageData(0, 0, workW, workH);
 
-    if (config.removeExteriorWhiteBackground) {
-      this.removeExteriorWhiteMatte(imgData);
+    if (config.removeExteriorBorderColor) {
+      this.removeExteriorMatteByCornerColor(imgData);
+      workCtx.putImageData(imgData, 0, 0);
+    } else if (config.removeExteriorWhiteBackground) {
+      this.removeExteriorWhiteMatte(imgData, Boolean(config.stripGrayGroundShadow));
       workCtx.putImageData(imgData, 0, 0);
     }
 
     if (config.frameDetection === 'islands_2d') {
-      const minIslandPixels = Math.max(200, Math.round(1500 * preScale * preScale));
+      const baseMinPixels = config.rowBandCount && config.rowBandCount >= 2 ? 550 : 1500;
+      const minIslandPixels = Math.max(120, Math.round(baseMinPixels * preScale * preScale));
       if (this.process2DIslandSheet(entry, imgData, workW, workH, count, config, minIslandPixels)) {
         workCanvas.width = 1;
         workCanvas.height = 1;
@@ -276,11 +324,13 @@ export class AssetRegistry {
       }
     }
 
-    // Locate frame slices along the strip axis
+    // Locate frame slices along the strip axis or explicit 2D grid
     const rawSlices =
-      config.frameDetection === 'content_gaps'
-        ? this.detectContentGapSlices(imgData, workW, workH, count, axis)
-        : this.computeFrameSlices(imgData, workW, workH, count, axis);
+      config.frameDetection === 'grid' && config.gridCols && config.gridRows
+        ? this.computeGridSlices(workW, workH, config.gridCols, config.gridRows, count)
+        : config.frameDetection === 'content_gaps'
+          ? this.detectContentGapSlices(imgData, workW, workH, count, axis)
+          : this.computeFrameSlices(imgData, workW, workH, count, axis);
 
     // Measure opaque ink bounds and optional foot-stance horizontal anchor per frame
     const boundsList = rawSlices.map((slice) =>
@@ -448,7 +498,7 @@ export class AssetRegistry {
    * Edge-connected BFS flood-fill removing ONLY contiguous exterior white pixels
    * while preserving every interior highlight (such as pale skin and coat sheen).
    */
-  private removeExteriorWhiteMatte(imgData: ImageData): void {
+  private removeExteriorWhiteMatte(imgData: ImageData, stripGrayGroundShadow = false): void {
     const { width, height, data } = imgData;
     const total = width * height;
     const visited = new Uint8Array(total);
@@ -459,16 +509,34 @@ export class AssetRegistry {
 
     const isExteriorWhite = (idx: number): boolean => {
       const p = idx << 2;
-      if (data[p + 3] < 16) return true;
+      if (data[p + 3] < 24) return true;
       const r = data[p];
-      if (r < 224) return false;
       const g = data[p + 1];
-      if (g < 224) return false;
       const b = data[p + 2];
-      if (b < 224) return false;
       const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
       const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
-      return maxC - minC <= 24;
+      if (r >= 214 && g >= 214 && b >= 214 && maxC - minC <= 30) {
+        return true;
+      }
+      if (stripGrayGroundShadow) {
+        const y = (idx - (idx % width)) / width;
+        if (y >= height * 0.84) {
+          const lum = (r + g + b) / 3;
+          if (lum >= 122 && maxC - minC <= 18) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+
+    const clearPixel = (idx: number) => {
+      removed[idx] = 1;
+      const p = idx << 2;
+      data[p] = 0;
+      data[p + 1] = 0;
+      data[p + 2] = 0;
+      data[p + 3] = 0;
     };
 
     const enqueue = (x: number, y: number) => {
@@ -492,8 +560,7 @@ export class AssetRegistry {
 
     while (head < tail) {
       const idx = queue[head++];
-      removed[idx] = 1;
-      data[idx * 4 + 3] = 0;
+      clearPixel(idx);
 
       const x = idx % width;
       const y = (idx - x) / width;
@@ -504,7 +571,16 @@ export class AssetRegistry {
       if (y + 1 < height) enqueue(x, y + 1);
     }
 
-    // Also detect enclosed interior pure-white background pockets (e.g. gaps trapped
+    // Also zero RGB on any pre-existing transparent PNG pixels so GPU bilinear filtering
+    // never bleeds white RGB from alpha=0 texels onto sprite silhouettes.
+    for (let i = 0; i < total; i++) {
+      const p = i << 2;
+      if (data[p + 3] < 24) {
+        clearPixel(i);
+      }
+    }
+
+    // Detect enclosed interior pure-white background pockets (e.g. gaps trapped
     // between legs, arms, or coat edges) without touching soft interior shading/highlights.
     const seenInterior = new Uint8Array(total);
     const componentPixels: number[] = [];
@@ -524,13 +600,13 @@ export class AssetRegistry {
         const cur = queue[compHead++];
         componentPixels.push(cur);
 
-        const p = cur * 4;
+        const p = cur << 2;
         const r = data[p];
         const g = data[p + 1];
         const b = data[p + 2];
         const minC = Math.min(r, g, b);
         const maxC = Math.max(r, g, b);
-        if (minC >= 248 && maxC - minC <= 10) {
+        if (minC >= 244 && maxC - minC <= 14) {
           pureWhiteCount += 1;
         }
 
@@ -567,36 +643,379 @@ export class AssetRegistry {
         }
       }
 
-      if (pureWhiteCount >= 6) {
+      if (pureWhiteCount >= 5) {
         for (let k = 0; k < componentPixels.length; k++) {
-          const idx = componentPixels[k];
-          removed[idx] = 1;
-          data[idx * 4 + 3] = 0;
+          clearPixel(componentPixels[k]);
         }
       }
     }
 
-    // Soften 1px anti-aliased bright fringe immediately touching removed background
+    // Three-pass 8-connected white-halo erosion + color decontamination:
+    // Removes bright anti-aliased / JPEG-ring fringe pixels touching transparency and
+    // replaces remaining white-contaminated boundary RGB with adjacent interior ink RGB.
+    const toErase: number[] = [];
+    for (let pass = 0; pass < 3; pass++) {
+      toErase.length = 0;
+      const eraseLumCutoff = pass === 0 ? 148 : pass === 1 ? 162 : 178;
+      const decontamLumCutoff = pass === 0 ? 84 : pass === 1 ? 102 : 122;
+
+      for (let y = 1; y < height - 1; y++) {
+        const row = y * width;
+        for (let x = 1; x < width - 1; x++) {
+          const idx = row + x;
+          if (removed[idx]) continue;
+
+          const touchesBg =
+            removed[idx - 1] ||
+            removed[idx + 1] ||
+            removed[idx - width] ||
+            removed[idx + width] ||
+            removed[idx - width - 1] ||
+            removed[idx - width + 1] ||
+            removed[idx + width - 1] ||
+            removed[idx + width + 1];
+          if (!touchesBg) continue;
+
+          const p = idx << 2;
+          const r = data[p];
+          const g = data[p + 1];
+          const b = data[p + 2];
+          const a = data[p + 3];
+          const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
+          const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+          const chroma = maxC - minC;
+          const lum = (r + g + b) / 3;
+
+          // Strip bright neutral white/gray halo or faint semi-transparent bright fringe
+          if ((chroma <= 46 && lum >= eraseLumCutoff) || (a < 220 && lum >= 115)) {
+            toErase.push(idx);
+            continue;
+          }
+
+          // Decontaminate remaining boundary pixels blended with white matte by pulling RGB
+          // toward the darkest opaque interior neighbor (typically the dark comic ink outline).
+          if ((chroma <= 52 && lum >= decontamLumCutoff) || a < 248) {
+            let bestLum = 999;
+            let bestR = r;
+            let bestG = g;
+            let bestB = b;
+
+            for (let oy = -1; oy <= 1; oy++) {
+              const nrow = (y + oy) * width;
+              for (let ox = -1; ox <= 1; ox++) {
+                if (ox === 0 && oy === 0) continue;
+                const nIdx = nrow + (x + ox);
+                if (removed[nIdx]) continue;
+                const np = nIdx << 2;
+                if (data[np + 3] < 230) continue;
+                const nLum = (data[np] + data[np + 1] + data[np + 2]) / 3;
+                if (nLum < bestLum) {
+                  bestLum = nLum;
+                  bestR = data[np];
+                  bestG = data[np + 1];
+                  bestB = data[np + 2];
+                }
+              }
+            }
+
+            if (bestLum < lum - 18) {
+              data[p] = bestR;
+              data[p + 1] = bestG;
+              data[p + 2] = bestB;
+              if (lum > 135) {
+                const factor = Math.max(0.25, Math.min(1, (220 - lum) / 95));
+                data[p + 3] = Math.round(a * factor);
+              }
+            }
+          }
+        }
+      }
+
+      for (let k = 0; k < toErase.length; k++) {
+        clearPixel(toErase[k]);
+      }
+    }
+  }
+
+  /**
+   * Removes contiguous exterior matte matching the sampled corner background color
+   * (e.g. warm gray studio backdrops), clears enclosed background pockets, and runs
+   * 3-pass 8-connected edge decontamination so dark comic ink sits cleanly on night scenes.
+   */
+  private removeExteriorMatteByCornerColor(imgData: ImageData): void {
+    const { width, height, data } = imgData;
+    const total = width * height;
+    const visited = new Uint8Array(total);
+    const removed = new Uint8Array(total);
+    const queue = new Int32Array(total);
+    let head = 0;
+    let tail = 0;
+
+    // Sample average RGB across the 4 outer corners
+    const cornerOffsets = [
+      0,
+      (width - 1) << 2,
+      ((height - 1) * width) << 2,
+      ((height - 1) * width + (width - 1)) << 2,
+    ];
+    let bgR = 0;
+    let bgG = 0;
+    let bgB = 0;
+    for (let i = 0; i < cornerOffsets.length; i++) {
+      const p = cornerOffsets[i];
+      bgR += data[p];
+      bgG += data[p + 1];
+      bgB += data[p + 2];
+    }
+    bgR /= cornerOffsets.length;
+    bgG /= cornerOffsets.length;
+    bgB /= cornerOffsets.length;
+    const bgLum = (bgR + bgG + bgB) / 3;
+    const isDarkMatte = bgLum < 140;
+    const exteriorTol = isDarkMatte ? 16 : 24;
+    const interiorTol = isDarkMatte ? 8 : 18;
+    const interiorCoreTol = isDarkMatte ? 5 : 10;
+    const interiorMinCore = isDarkMatte ? 42 : 14;
+
+    const isExteriorMatte = (idx: number, tol = exteriorTol): boolean => {
+      const p = idx << 2;
+      if (data[p + 3] < 24) return true;
+      const dr = Math.abs(data[p] - bgR);
+      if (dr > tol) return false;
+      const dg = Math.abs(data[p + 1] - bgG);
+      if (dg > tol) return false;
+      const db = Math.abs(data[p + 2] - bgB);
+      return db <= tol;
+    };
+
+    const clearPixel = (idx: number) => {
+      removed[idx] = 1;
+      const p = idx << 2;
+      data[p] = 0;
+      data[p + 1] = 0;
+      data[p + 2] = 0;
+      data[p + 3] = 0;
+    };
+
+    const enqueue = (x: number, y: number) => {
+      const idx = y * width + x;
+      if (visited[idx]) return;
+      visited[idx] = 1;
+      if (isExteriorMatte(idx, exteriorTol)) {
+        queue[tail++] = idx;
+      }
+    };
+
+    for (let x = 0; x < width; x++) {
+      enqueue(x, 0);
+      enqueue(x, height - 1);
+    }
     for (let y = 1; y < height - 1; y++) {
-      for (let x = 1; x < width - 1; x++) {
-        const idx = y * width + x;
-        if (removed[idx]) continue;
+      enqueue(0, y);
+      enqueue(width - 1, y);
+    }
 
-        const touchesBg =
-          removed[idx - 1] ||
-          removed[idx + 1] ||
-          removed[idx - width] ||
-          removed[idx + width];
-        if (!touchesBg) continue;
+    while (head < tail) {
+      const idx = queue[head++];
+      clearPixel(idx);
 
-        const p = idx * 4;
-        const lum = (data[p] + data[p + 1] + data[p + 2]) / 3;
-        if (lum > 185) {
-          const factor = Math.max(0, Math.min(1, (242 - lum) / 57));
-          data[p + 3] = Math.round(data[p + 3] * factor);
+      const x = idx % width;
+      const y = (idx - x) / width;
+
+      if (x > 0) enqueue(x - 1, y);
+      if (x + 1 < width) enqueue(x + 1, y);
+      if (y > 0) enqueue(x, y - 1);
+      if (y + 1 < height) enqueue(x, y + 1);
+    }
+
+    // Clear enclosed interior pockets that closely match the studio background matte
+    // (e.g. triangle trapped between legs/coat or bent arm and torso).
+    const seenInterior = new Uint8Array(total);
+    const componentPixels: number[] = [];
+
+    for (let i = 0; i < total; i++) {
+      if (removed[i] || seenInterior[i] || !isExteriorMatte(i, interiorTol)) continue;
+
+      componentPixels.length = 0;
+      let coreMatchCount = 0;
+      let compHead = 0;
+      let compTail = 0;
+
+      seenInterior[i] = 1;
+      queue[compTail++] = i;
+
+      while (compHead < compTail) {
+        const cur = queue[compHead++];
+        componentPixels.push(cur);
+
+        if (isExteriorMatte(cur, interiorCoreTol)) {
+          coreMatchCount += 1;
+        }
+
+        const x = cur % width;
+        const y = (cur - x) / width;
+
+        if (x > 0) {
+          const ni = cur - 1;
+          if (!removed[ni] && !seenInterior[ni] && isExteriorMatte(ni, interiorTol)) {
+            seenInterior[ni] = 1;
+            queue[compTail++] = ni;
+          }
+        }
+        if (x + 1 < width) {
+          const ni = cur + 1;
+          if (!removed[ni] && !seenInterior[ni] && isExteriorMatte(ni, interiorTol)) {
+            seenInterior[ni] = 1;
+            queue[compTail++] = ni;
+          }
+        }
+        if (y > 0) {
+          const ni = cur - width;
+          if (!removed[ni] && !seenInterior[ni] && isExteriorMatte(ni, interiorTol)) {
+            seenInterior[ni] = 1;
+            queue[compTail++] = ni;
+          }
+        }
+        if (y + 1 < height) {
+          const ni = cur + width;
+          if (!removed[ni] && !seenInterior[ni] && isExteriorMatte(ni, interiorTol)) {
+            seenInterior[ni] = 1;
+            queue[compTail++] = ni;
+          }
+        }
+      }
+
+      if (coreMatchCount >= interiorMinCore) {
+        for (let k = 0; k < componentPixels.length; k++) {
+          clearPixel(componentPixels[k]);
         }
       }
     }
+
+    // Three-pass 8-connected matte-halo erosion & dark-ink RGB decontamination
+    const toErase: number[] = [];
+    for (let pass = 0; pass < 3; pass++) {
+      toErase.length = 0;
+      const matteDistErase = isDarkMatte
+        ? pass === 0
+          ? 20
+          : pass === 1
+            ? 14
+            : 10
+        : pass === 0
+          ? 52
+          : pass === 1
+            ? 38
+            : 26;
+      const decontamLumCutoff = isDarkMatte
+        ? 46
+        : pass === 0
+          ? bgLum - 108
+          : pass === 1
+            ? bgLum - 88
+            : bgLum - 68;
+
+      for (let y = 1; y < height - 1; y++) {
+        const row = y * width;
+        for (let x = 1; x < width - 1; x++) {
+          const idx = row + x;
+          if (removed[idx]) continue;
+
+          const touchesBg =
+            removed[idx - 1] ||
+            removed[idx + 1] ||
+            removed[idx - width] ||
+            removed[idx + width] ||
+            removed[idx - width - 1] ||
+            removed[idx - width + 1] ||
+            removed[idx + width - 1] ||
+            removed[idx + width + 1];
+          if (!touchesBg) continue;
+
+          const p = idx << 2;
+          const r = data[p];
+          const g = data[p + 1];
+          const b = data[p + 2];
+          const a = data[p + 3];
+          const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
+          const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+          const chroma = maxC - minC;
+          const lum = (r + g + b) / 3;
+          const distToBg = Math.max(Math.abs(r - bgR), Math.abs(g - bgG), Math.abs(b - bgB));
+
+          // Never erode dark comic ink outlines on dark-gray matte sheets
+          if (distToBg <= matteDistErase && chroma <= 26 && (!isDarkMatte || lum >= 46)) {
+            toErase.push(idx);
+            continue;
+          }
+
+          if (chroma <= 42 && lum >= decontamLumCutoff && (!isDarkMatte || distToBg <= 34)) {
+            let bestLum = 999;
+            let bestR = r;
+            let bestG = g;
+            let bestB = b;
+
+            for (let oy = -1; oy <= 1; oy++) {
+              const nrow = (y + oy) * width;
+              for (let ox = -1; ox <= 1; ox++) {
+                if (ox === 0 && oy === 0) continue;
+                const nIdx = nrow + (x + ox);
+                if (removed[nIdx]) continue;
+                const np = nIdx << 2;
+                if (data[np + 3] < 230) continue;
+                const nLum = (data[np] + data[np + 1] + data[np + 2]) / 3;
+                if (nLum < bestLum) {
+                  bestLum = nLum;
+                  bestR = data[np];
+                  bestG = data[np + 1];
+                  bestB = data[np + 2];
+                }
+              }
+            }
+
+            if (bestLum < lum - 16) {
+              data[p] = bestR;
+              data[p + 1] = bestG;
+              data[p + 2] = bestB;
+              if (!isDarkMatte && lum > bgLum - 70) {
+                const factor = Math.max(0.28, Math.min(1, (bgLum - lum) / 72));
+                data[p + 3] = Math.round(a * factor);
+              }
+            }
+          }
+        }
+      }
+
+      for (let k = 0; k < toErase.length; k++) {
+        clearPixel(toErase[k]);
+      }
+    }
+  }
+
+  private computeGridSlices(
+    width: number,
+    height: number,
+    cols: number,
+    rows: number,
+    count: number
+  ): Rect[] {
+    const slices: Rect[] = [];
+    for (let r = 0; r < rows; r++) {
+      const y0 = Math.round((r * height) / rows);
+      const y1 = Math.round(((r + 1) * height) / rows);
+      for (let c = 0; c < cols; c++) {
+        if (slices.length >= count) break;
+        const x0 = Math.round((c * width) / cols);
+        const x1 = Math.round(((c + 1) * width) / cols);
+        slices.push({
+          x: x0,
+          y: y0,
+          width: Math.max(1, x1 - x0),
+          height: Math.max(1, y1 - y0),
+        });
+      }
+    }
+    return slices;
   }
 
   private computeFrameSlices(
@@ -891,14 +1310,30 @@ export class AssetRegistry {
     const sortOrder = config.islandSortOrder ?? 'column_first';
 
     if (sortOrder === 'row_first') {
-      chosen.sort((a, b) => {
-        const overlapY = Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY);
-        const minH = Math.min(a.maxY - a.minY + 1, b.maxY - b.minY + 1);
-        if (overlapY > minH * 0.25) {
+      if (config.rowBandCount && config.rowBandCount > 1) {
+        const bands = config.rowBandCount;
+        chosen.sort((a, b) => {
+          const rowA = Math.min(
+            bands - 1,
+            Math.max(0, Math.floor((((a.minY + a.maxY) * 0.5) / height) * bands))
+          );
+          const rowB = Math.min(
+            bands - 1,
+            Math.max(0, Math.floor((((b.minY + b.maxY) * 0.5) / height) * bands))
+          );
+          if (rowA !== rowB) return rowA - rowB;
           return a.minX - b.minX;
-        }
-        return (a.minY + a.maxY) * 0.5 - (b.minY + b.maxY) * 0.5;
-      });
+        });
+      } else {
+        chosen.sort((a, b) => {
+          const overlapY = Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY);
+          const minH = Math.min(a.maxY - a.minY + 1, b.maxY - b.minY + 1);
+          if (overlapY > minH * 0.25) {
+            return a.minX - b.minX;
+          }
+          return (a.minY + a.maxY) * 0.5 - (b.minY + b.maxY) * 0.5;
+        });
+      }
     } else {
       chosen.sort((a, b) => {
         const overlapX = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX);

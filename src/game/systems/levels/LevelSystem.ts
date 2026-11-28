@@ -101,6 +101,31 @@ export class LevelSystem {
   }
 
   /**
+   * Marks any encounter zones whose trigger lies well behind a direct warp spawnX
+   * as already cleared so Level Select warps into mid-stage sections start cleanly.
+   */
+  markZonesBeforeXCompleted(spawnX: number): void {
+    const level = this.activeLevel;
+    const completed = this.getCompletedZonesFor(level.id);
+    for (let i = 0; i < level.encounterZones.length; i++) {
+      const zone = level.encounterZones[i];
+      if (zone.cameraLockMaxX < spawnX - 80) {
+        completed.add(zone.id);
+      }
+    }
+    if (level.id === 'confessions_alley') {
+      this.currentZoneLabel =
+        spawnX >= 6400
+          ? 'The Velvet Lounge · Exterior'
+          : spawnX >= 4800
+            ? 'Lower Street · Neon Strip'
+            : spawnX >= 4096
+              ? 'Back Alley · Fenced Descent'
+              : 'Outside Confessions';
+    }
+  }
+
+  /**
    * Switches between connected areas (e.g. main alley <-> Basketball Court mini-game)
    * while preserving cleared encounter progress in both areas.
    */
@@ -118,9 +143,15 @@ export class LevelSystem {
     this.currentZoneLabel =
       level.id === 'basketball_court_minigame'
         ? 'Street Court · Mini-Game'
-        : spawnX >= 4096
-          ? 'Back Alley · Fenced Descent'
-          : 'Outside Confessions';
+        : level.id === 'velvet_grand_entrance'
+          ? 'The Velvet Room · Grand Entrance'
+          : level.id === 'velvet_grand_showroom'
+            ? 'The Velvet Room · Grand Showroom'
+            : spawnX >= 6400
+              ? 'The Velvet Lounge · Exterior'
+              : spawnX >= 4096
+                ? 'Back Alley · Fenced Descent'
+                : 'Outside Confessions';
 
     const worldHeight = level.worldHeight ?? GAME_CONFIG.LOGICAL_HEIGHT;
     camera.setWorldBounds(0, level.worldWidth, 0, worldHeight);
@@ -241,17 +272,47 @@ export class LevelSystem {
   }
 
   /**
+   * Returns the walkable ground elevation Y at a world (x, z) point.
+   * Supports elevated 2.5D stage decks (such as the Grand Showroom performance stage)
+   * with smooth step/ramp transition along the stage edge.
+   */
+  getGroundHeightAt(x: number, z: number): number {
+    const platforms = this.activeLevel.elevatedPlatforms;
+    if (!platforms || platforms.length === 0) return 0;
+
+    let highest = 0;
+    for (let i = 0; i < platforms.length; i++) {
+      const p = platforms[i];
+      if (x < p.minX || x > p.maxX || z < p.minZ || z > p.maxZ) continue;
+      let h = p.elevationY;
+      if (p.rampWidthX && p.rampWidthX > 0 && x < p.minX + p.rampWidthX) {
+        const t = Math.max(0, Math.min(1, (x - p.minX) / p.rampWidthX));
+        h = p.elevationY * t;
+      }
+      if (h > highest) {
+        highest = h;
+      }
+    }
+    return highest;
+  }
+
+  /**
    * Checks whether a 2.5D ground footprint overlaps any solid wall or environmental
    * obstacle so AI pathing can smoothly steer around props.
    */
   isFootprintBlocked(x: number, z: number, halfW = 24, halfD = 10): boolean {
     const level = this.activeLevel;
+    if (x - halfW < 14 || x + halfW > level.worldWidth - 14) {
+      return true;
+    }
+
     const wallLeft = this.getFloorBoundsAt(x - halfW);
     const wallCenter = this.getFloorBoundsAt(x);
     const wallRight = this.getFloorBoundsAt(x + halfW);
     const effectiveZMin = Math.max(wallLeft.zMin, wallCenter.zMin, wallRight.zMin);
+    const effectiveZMax = Math.min(wallLeft.zMax, wallCenter.zMax, wallRight.zMax);
 
-    if (z - halfD < effectiveZMin) {
+    if (z - halfD < effectiveZMin || z + halfD > effectiveZMax) {
       return true;
     }
 

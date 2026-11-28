@@ -28,12 +28,12 @@
 @keyframes press-to-start-pulse {
   0%,
   100% {
-    opacity: 0.34;
-    transform: scale(0.992);
+    opacity: 0.24;
+    transform: scale(0.988);
   }
   50% {
     opacity: 1;
-    transform: scale(1.015);
+    transform: scale(1.018);
   }
 }
 
@@ -47,7 +47,7 @@
 }
 
 .animate-press-start {
-  animation: press-to-start-pulse 2.4s ease-in-out infinite;
+  animation: press-to-start-pulse 3.2s ease-in-out infinite;
 }
 
 .animate-title-reveal {

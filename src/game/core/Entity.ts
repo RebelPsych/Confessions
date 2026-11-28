@@ -47,21 +47,97 @@ export interface EntityCombatState {
   deathTimer: number;
 }
 
+export type EnemyCombatMood =
+  | 'MOOD_CONFIDENT'
+  | 'MOOD_AGGRESSIVE'
+  | 'MOOD_FRUSTRATED'
+  | 'MOOD_WOUNDED'
+  | 'MOOD_OUTNUMBERED';
+
 export interface EntityAIState {
   archetypeId: string;
   behaviorState:
     | 'idle'
+    | 'patrol'
     | 'approach'
     | 'reposition'
     | 'windup'
     | 'attack'
     | 'recover'
     | 'hurt'
-    | 'knockdown';
+    | 'stagger'
+    | 'knockdown'
+    | 'get_up'
+    | 'defend'
+    | 'retreat'
+    | 'taunt'
+    | 'feint'
+    | 'glance_back'
+    | 'scramble'
+    | 'miss_recovery';
   stateTimer: number;
   hasAttackToken: boolean;
   targetZOffset: number;
   queuedMoveId: string | null;
+  /** Dynamic combat personality mood (used by The Greaser & advanced fighters) */
+  combatMood?: EnemyCombatMood;
+  /** Active defense variant when behaviorState === 'defend' */
+  defendType?: 'roll' | 'guard' | null;
+  /** Remaining seconds during which STATE_DEFEND is disabled (e.g. MOOD_FRUSTRATED) */
+  defendDisabledTimer?: number;
+  /** Cooldown between consecutive defensive reactions */
+  defendCooldown?: number;
+  /** Consecutive missed attacks (2+ triggers MOOD_FRUSTRATED) */
+  consecutiveWhiffs?: number;
+  /** Remaining strikes in an aggressive 2-to-3 hit combo chain */
+  comboChainRemaining?: number;
+  /** Cooldown before next periodic confident taunt */
+  tauntCooldown?: number;
+  /** Whether the quick glance-back for backup animation has played since becoming outnumbered */
+  glanceBackDone?: boolean;
+  /** Lateral Z circling direction & timer for MOOD_CONFIDENT */
+  circleDirZ?: number;
+  circleTimer?: number;
+  /** Recent hit aggression timer (MOOD_AGGRESSIVE after landing a hit) */
+  recentHitTimer?: number;
+  /** Tracks recent heavy attack whiff by Richard for retreat/punish response */
+  playerWhiffedHeavyTimer?: number;
+  /** Brief anti-stunlock poise window after snapping back from STATE_HURT */
+  antiStunlockTimer?: number;
+  /** One-time Desperation Mode flag (< 30% HP, persists until defeat) for ENEMY_JUNKIE_01 */
+  desperationActive?: boolean;
+  /** True when the enemy's most recent completed attack whiffed (triggers miss recovery) */
+  lastAttackMissed?: boolean;
+  /** Remaining duration of STAGGER state interrupting movement & attacks */
+  staggerTimer?: number;
+  /** Remaining duration of GET_UP recovery animation after knockdown */
+  getUpTimer?: number;
+  /** Sub-step index for Attack C — Double Scramble (2 impulses + pre-attack pause) */
+  scrambleStep?: number;
+  /** Cooldown between panic retreats */
+  retreatCooldown?: number;
+  /** Consecutive unblocked hits taken recently (used to trigger STAGGER) */
+  consecutiveHitsTaken?: number;
+  /** Decay timer for consecutiveHitsTaken */
+  hitChainDecayTimer?: number;
+  /** Flag enabling desperate sprint animation during approach/retreat */
+  isSprinting?: boolean;
+  /** Spawn anchor X used for tight horizontal patrol radius (GIRL_ENEMY) */
+  spawnOriginX?: number;
+  /** Patrol horizontal pacing direction (+1 or -1) */
+  patrolDir?: number;
+  /** Whether the enemy has spotted Richard and entered hostile aggro state */
+  hasAggro?: boolean;
+  /** Erratic rushdown burst sub-state (dash / micro-pause / juke feint) */
+  burstPhase?: 'dash' | 'pause' | 'feint';
+  /** Remaining time in current erratic rushdown burst phase */
+  burstTimer?: number;
+  /** Lateral Z direction for brief feint/juke */
+  feintDirZ?: number;
+  /** Queued multi-hit combo string (e.g. jab -> jab -> claw) */
+  comboQueue?: string[];
+  /** Remaining distance in pixels for post-stagger quick back-step retreat */
+  retreatDistanceRemaining?: number;
 }
 
 export interface GameEntity {

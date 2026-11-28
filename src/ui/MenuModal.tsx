@@ -5,8 +5,10 @@ import {
   HudSnapshot,
   TouchControlsMode,
 } from '../game/core/types';
+import { LEVEL_SELECT_ENTRIES } from '../game/systems/levels/LevelRegistry';
+import { LevelSelectEntry } from '../game/systems/levels/LevelTypes';
 
-export type ModalSubView = 'main' | 'settings' | 'controls' | 'cheats';
+export type ModalSubView = 'main' | 'settings' | 'controls';
 
 interface CheatOptionDef {
   key: keyof GameCheats;
@@ -46,6 +48,7 @@ interface MenuModalProps {
   onCloseSubView: () => void;
   onResume: () => void;
   onRestart: () => void;
+  onSelectLevel?: (entry: LevelSelectEntry) => void;
   onReturnToTitle: () => void;
   onUpdateSettings: (patch: Partial<GameSettings>) => void;
 }
@@ -59,6 +62,7 @@ export function MenuModal({
   onCloseSubView,
   onResume,
   onRestart,
+  onSelectLevel,
   onReturnToTitle,
   onUpdateSettings,
 }: MenuModalProps) {
@@ -75,13 +79,11 @@ export function MenuModal({
       ? 'Settings'
       : subView === 'controls'
         ? 'Controls'
-        : subView === 'cheats'
-          ? 'Cheats'
-          : screen === GameScreenState.Paused
-            ? 'Paused'
-            : screen === GameScreenState.StageClear
-              ? 'Stage Clear'
-              : 'Defeated';
+        : screen === GameScreenState.Paused
+          ? 'Pause Menu'
+          : screen === GameScreenState.StageClear
+            ? 'Stage Clear'
+            : 'Defeated';
 
   const handleToggleCheat = (key: keyof GameCheats, checked: boolean) => {
     onUpdateSettings({
@@ -94,14 +96,14 @@ export function MenuModal({
 
   return (
     <div
-      className="absolute inset-0 z-30 flex items-center justify-center p-4 sm:p-6 bg-[#0d0c0f]/82"
+      className="absolute inset-0 z-30 flex items-center justify-center p-3 sm:p-5 bg-[#0d0c0f]/82"
       role="dialog"
       aria-modal="true"
       aria-label={heading}
     >
-      <div className="w-full max-w-md max-h-full overflow-y-auto bg-[#17141b] border border-[#f2ece4]/14 rounded-lg p-5 sm:p-7 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-[#f2ece4]/10 pb-3.5 mb-5">
-          <h2 className="font-display text-2xl font-semibold text-[#f2ece4] tracking-tight">
+      <div className="w-full max-w-lg max-h-full overflow-y-auto bg-[#17141b] border border-[#f2ece4]/14 rounded-lg p-5 sm:p-6 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-[#f2ece4]/10 pb-3 mb-4">
+          <h2 className="font-display text-xl sm:text-2xl font-semibold text-[#f2ece4] tracking-tight">
             {heading}
           </h2>
           {subView !== 'main' && (
@@ -115,36 +117,7 @@ export function MenuModal({
           )}
         </div>
 
-        {subView === 'cheats' ? (
-          <div className="divide-y divide-[#f2ece4]/10">
-            {CHEAT_OPTIONS.map((cheat) => {
-              const enabled = Boolean(settings.cheats[cheat.key]);
-              return (
-                <label
-                  key={cheat.key}
-                  htmlFor={`cheat-${cheat.key}`}
-                  className="flex items-start justify-between gap-4 py-3.5 first:pt-0 last:pb-0 cursor-pointer group"
-                >
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold text-[#f2ece4] group-hover:text-white transition-colors">
-                      {cheat.name}
-                    </div>
-                    <div className="text-xs text-[#a39b93] mt-0.5 leading-relaxed">
-                      {cheat.description}
-                    </div>
-                  </div>
-                  <input
-                    id={`cheat-${cheat.key}`}
-                    type="checkbox"
-                    checked={enabled}
-                    onChange={(e) => handleToggleCheat(cheat.key, e.target.checked)}
-                    className="mt-0.5 w-5 h-5 shrink-0 accent-[#c83a32] rounded cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c9a25b]"
-                  />
-                </label>
-              );
-            })}
-          </div>
-        ) : subView === 'settings' ? (
+        {subView === 'settings' ? (
           <div className="space-y-5">
             {/* Audio Mute Toggle */}
             <div className="flex items-center justify-between gap-4">
@@ -247,8 +220,8 @@ export function MenuModal({
               <span className="text-[#a39b93]">Kick Combo</span>
               <span className="text-right font-mono text-[#f2ece4]">J / Z / Kick Pad</span>
 
-              <span className="text-[#a39b93]">Heavy Punch</span>
-              <span className="text-right font-mono text-[#f2ece4]">K / X / Heavy Pad</span>
+              <span className="text-[#a39b93]">Punch</span>
+              <span className="text-right font-mono text-[#f2ece4]">K / X / Punch Pad</span>
 
               <span className="text-[#a39b93]">Jump</span>
               <span className="text-right font-mono text-[#f2ece4]">Space / Jump Pad</span>
@@ -261,7 +234,7 @@ export function MenuModal({
             </div>
           </div>
         ) : (
-          <div className="space-y-5">
+          <div className="space-y-4">
             {(screen === GameScreenState.StageClear || screen === GameScreenState.GameOver) && (
               <div className="flex items-center justify-between text-xs text-[#b8afa6] py-2 border-b border-[#f2ece4]/10">
                 <span>Stage: {hud.stageTitle}</span>
@@ -271,61 +244,173 @@ export function MenuModal({
               </div>
             )}
 
-            <div className="flex flex-col gap-2.5">
+            <div className="flex flex-col gap-2">
               {screen === GameScreenState.Paused && (
                 <button
                   type="button"
                   onClick={onResume}
-                  className="min-h-[44px] w-full px-5 py-2.5 bg-[#c83a32] hover:bg-[#dc483f] text-[#f2ece4] text-sm font-semibold rounded-md transition-colors cursor-pointer"
+                  className="min-h-[42px] w-full px-5 py-2 bg-[#c83a32] hover:bg-[#dc483f] text-[#f2ece4] text-sm font-semibold rounded-md transition-colors cursor-pointer"
                 >
                   Resume
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={onRestart}
-                className={`min-h-[44px] w-full px-5 py-2.5 text-sm font-semibold rounded-md transition-colors cursor-pointer ${
-                  screen === GameScreenState.Paused
-                    ? 'bg-[#25212c] hover:bg-[#302b39] text-[#f2ece4] border border-[#f2ece4]/12'
-                    : 'bg-[#c83a32] hover:bg-[#dc483f] text-[#f2ece4]'
-                }`}
-              >
-                {screen === GameScreenState.Paused ? 'Restart Stage' : 'Play Again'}
-              </button>
-
               <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
-                  onClick={() => onChangeSubView('controls')}
-                  className="min-h-[44px] px-3 py-2 bg-[#201c26] hover:bg-[#2b2633] border border-[#f2ece4]/12 text-[#f2ece4] text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                  onClick={onRestart}
+                  className={`min-h-[42px] px-2.5 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    screen === GameScreenState.Paused
+                      ? 'bg-[#25212c] hover:bg-[#302b39] text-[#f2ece4] border border-[#f2ece4]/12'
+                      : 'col-span-3 bg-[#c83a32] hover:bg-[#dc483f] text-[#f2ece4] font-semibold'
+                  }`}
                 >
-                  Controls
+                  {screen === GameScreenState.Paused ? 'Restart' : 'Play Again'}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onChangeSubView('cheats')}
-                  className="min-h-[44px] px-3 py-2 bg-[#201c26] hover:bg-[#2b2633] border border-[#f2ece4]/12 text-[#f2ece4] text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  Cheats
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onChangeSubView('settings')}
-                  className="min-h-[44px] px-3 py-2 bg-[#201c26] hover:bg-[#2b2633] border border-[#f2ece4]/12 text-[#f2ece4] text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  Settings
-                </button>
+
+                {screen === GameScreenState.Paused && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onChangeSubView('controls')}
+                      className="min-h-[42px] px-2.5 py-2 bg-[#201c26] hover:bg-[#2b2633] border border-[#f2ece4]/12 text-[#f2ece4] text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      Controls
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeSubView('settings')}
+                      className="min-h-[42px] px-2.5 py-2 bg-[#201c26] hover:bg-[#2b2633] border border-[#f2ece4]/12 text-[#f2ece4] text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      Settings
+                    </button>
+                  </>
+                )}
               </div>
 
-              <button
-                type="button"
-                onClick={onReturnToTitle}
-                className="min-h-[42px] w-full px-4 py-2 text-xs font-medium text-[#a39b93] hover:text-[#f2ece4] transition-colors cursor-pointer"
-              >
-                Return to Title
-              </button>
+              {screen !== GameScreenState.Paused && (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onChangeSubView('controls')}
+                    className="min-h-[42px] px-3 py-2 bg-[#201c26] hover:bg-[#2b2633] border border-[#f2ece4]/12 text-[#f2ece4] text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Controls
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeSubView('settings')}
+                    className="min-h-[42px] px-3 py-2 bg-[#201c26] hover:bg-[#2b2633] border border-[#f2ece4]/12 text-[#f2ece4] text-xs sm:text-sm font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Settings
+                  </button>
+                </div>
+              )}
             </div>
+
+            {/* Cheat Menu directly inside Pause Menu */}
+            {screen === GameScreenState.Paused && (
+              <div className="border-t border-[#f2ece4]/12 pt-3.5">
+                <div className="text-xs font-semibold uppercase tracking-wider text-[#c9a25b] mb-2">
+                  Cheats
+                </div>
+                <div className="divide-y divide-[#f2ece4]/10">
+                  {CHEAT_OPTIONS.map((cheat) => {
+                    const enabled = Boolean(settings.cheats[cheat.key]);
+                    return (
+                      <label
+                        key={cheat.key}
+                        htmlFor={`cheat-${cheat.key}`}
+                        className="flex items-center justify-between gap-3 py-2 first:pt-0.5 last:pb-0.5 cursor-pointer group"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs sm:text-sm font-semibold text-[#f2ece4] group-hover:text-white transition-colors leading-tight">
+                            {cheat.name}
+                          </div>
+                          <div className="text-[11px] text-[#a39b93] leading-snug">
+                            {cheat.description}
+                          </div>
+                        </div>
+                        <input
+                          id={`cheat-${cheat.key}`}
+                          type="checkbox"
+                          checked={enabled}
+                          onChange={(e) => handleToggleCheat(cheat.key, e.target.checked)}
+                          className="w-5 h-5 shrink-0 accent-[#c83a32] rounded cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c9a25b]"
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+
+                {/* Scrollable Level Select with visual previews and level names */}
+                {onSelectLevel && (
+                  <div className="border-t border-[#f2ece4]/10 mt-3 pt-3">
+                    <div className="flex items-baseline justify-between mb-2">
+                      <span className="text-xs font-semibold text-[#c9a25b] tracking-wide">
+                        Level Select
+                      </span>
+                      <span className="text-[11px] text-[#a39b93]">
+                        Scroll to choose stage
+                      </span>
+                    </div>
+                    <div
+                      className="flex gap-2.5 overflow-x-auto pb-2 snap-x snap-mandatory"
+                      role="list"
+                      aria-label="Level Select"
+                    >
+                      {LEVEL_SELECT_ENTRIES.map((entry) => {
+                        const isCurrent = hud.stageId === entry.stageId;
+                        return (
+                          <button
+                            key={entry.id}
+                            type="button"
+                            role="listitem"
+                            onClick={() => onSelectLevel(entry)}
+                            className={`group shrink-0 w-[162px] snap-start text-left rounded-md overflow-hidden bg-[#110f15] border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c9a25b] ${
+                              isCurrent
+                                ? 'border-[#c9a25b]'
+                                : 'border-[#f2ece4]/14 hover:border-[#f2ece4]/40'
+                            }`}
+                          >
+                            <div className="relative aspect-video w-full overflow-hidden bg-[#0a090d]">
+                              <img
+                                src={entry.previewSrc}
+                                alt={entry.name}
+                                referrerPolicy="no-referrer"
+                                loading="lazy"
+                                className={`w-full h-full object-cover transition-transform duration-200 group-hover:scale-105 ${
+                                  entry.cropBottomCaption
+                                    ? 'object-top scale-[1.07] group-hover:scale-[1.12]'
+                                    : 'object-center'
+                                }`}
+                              />
+                              <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0d0c0f]/80 via-transparent to-transparent" />
+                            </div>
+                            <div className="px-2.5 py-2">
+                              <div className="text-xs font-semibold text-[#f2ece4] truncate leading-tight">
+                                {entry.name}
+                              </div>
+                              <div className="text-[11px] text-[#a39b93] truncate mt-0.5 leading-tight">
+                                {entry.subtitle}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={onReturnToTitle}
+              className="min-h-[38px] w-full px-4 py-1.5 text-xs font-medium text-[#a39b93] hover:text-[#f2ece4] border-t border-[#f2ece4]/10 pt-3 transition-colors cursor-pointer"
+            >
+              Return to Title
+            </button>
           </div>
         )}
       </div>

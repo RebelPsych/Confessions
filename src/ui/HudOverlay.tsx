@@ -20,10 +20,6 @@ export function HudOverlay({
   onPause,
 }: HudOverlayProps) {
   const hpPct = Math.max(0, Math.min(100, (hud.playerHp / Math.max(1, hud.playerMaxHp)) * 100));
-  const focusPct = Math.max(
-    0,
-    Math.min(100, (hud.playerFocus / Math.max(1, hud.playerMaxFocus)) * 100)
-  );
   const hasEnemyTarget = Boolean(hud.enemyTargetName && hud.enemyTargetMaxHp > 0);
   const enemyHpPct = hasEnemyTarget
     ? Math.max(0, Math.min(100, (hud.enemyTargetHp / Math.max(1, hud.enemyTargetMaxHp)) * 100))
@@ -31,47 +27,34 @@ export function HudOverlay({
 
   return (
     <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between p-2.5 sm:p-4">
-      {/* Top perimeter row: Player Health Bar | Pause Menu Button | Enemy Health Bar */}
+      {/* Top perimeter row: Richard Health Bar | Pause Menu Box | Last-Engaged Enemy Health Bar */}
       <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-2 sm:gap-4 w-full">
-        {/* Top-Left: Richard Health Bar & Nerve */}
-        <div className="w-full max-w-[340px] bg-[#131116]/90 border border-[#f2ece4]/14 rounded-md px-3 py-2">
-          <div className="flex items-baseline justify-between gap-2 text-xs mb-1">
+        {/* Top-Left: Richard Health Bar */}
+        <div className="w-full max-w-[360px] bg-[#131116]/90 border border-[#f2ece4]/16 rounded-md px-3 py-2.5">
+          <div className="flex items-baseline justify-between gap-2 text-xs sm:text-sm mb-1.5">
             <span className="font-semibold tracking-wide text-[#f2ece4] truncate">Richard</span>
             <span className="font-mono tabular-nums text-[#cfc7be] shrink-0">
               {hud.playerHp}/{hud.playerMaxHp}
             </span>
           </div>
-          <div className="h-2.5 w-full bg-[#242029] rounded-xs overflow-hidden mb-1.5">
+          <div className="h-3 w-full bg-[#242029] rounded-xs overflow-hidden">
             <div
               className="h-full bg-[#c83a32] transition-[transform] duration-150 origin-left"
               style={{ transform: `scaleX(${hpPct / 100})` }}
             />
           </div>
-
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] tracking-wide text-[#a39b93] shrink-0">Nerve</span>
-            <div className="h-1 flex-1 bg-[#242029] rounded-xs overflow-hidden">
-              <div
-                className="h-full bg-[#c9a25b] transition-[transform] duration-150 origin-left"
-                style={{ transform: `scaleX(${focusPct / 100})` }}
-              />
-            </div>
-            <span className="font-mono text-[10px] tabular-nums text-[#a39b93] shrink-0">
-              {hud.playerFocus}
-            </span>
-          </div>
         </div>
 
-        {/* Top-Center: Pause Menu Button directly between the two Health Bars */}
+        {/* Top-Center: Pause Menu Box between both Health Bars */}
         <div className="flex flex-col items-center gap-1.5">
           <button
             type="button"
             onClick={onPause}
             aria-label="Pause Menu"
-            className="pointer-events-auto min-w-[44px] min-h-[44px] px-3 sm:px-4 flex items-center justify-center gap-1.5 bg-[#131116]/92 hover:bg-[#231f29] active:scale-[0.97] border border-[#f2ece4]/22 rounded-md text-[#f2ece4] text-xs font-semibold tracking-wide transition-[background-color,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c9a25b] cursor-pointer whitespace-nowrap"
+            className="pointer-events-auto min-h-[54px] px-3.5 sm:px-5 flex items-center justify-center gap-2 bg-[#131116]/94 hover:bg-[#231f29] active:scale-[0.97] border-2 border-[#f2ece4]/26 rounded-md text-[#f2ece4] text-xs sm:text-sm font-semibold tracking-wide transition-[background-color,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#c9a25b] cursor-pointer whitespace-nowrap"
           >
             <Pause className="w-4 h-4 shrink-0" />
-            <span className="hidden sm:inline">Pause</span>
+            <span>Pause Menu</span>
           </button>
 
           {hud.cameraLocked && (
@@ -91,36 +74,26 @@ export function HudOverlay({
           )}
         </div>
 
-        {/* Top-Right: Opponent Health Bar + Compact Mute Toggle */}
+        {/* Top-Right: Last-Engaged Enemy Health Bar + Compact Mute Toggle */}
         <div className="flex items-start justify-end gap-2 w-full">
-          <div className="w-full max-w-[340px] bg-[#131116]/90 border border-[#f2ece4]/14 rounded-md px-3 py-2">
-            <div className="flex items-baseline justify-between gap-2 text-xs mb-1">
+          <div
+            className={`w-full max-w-[360px] bg-[#131116]/90 border border-[#f2ece4]/16 rounded-md px-3 py-2.5 transition-opacity duration-200 ${
+              hasEnemyTarget ? 'opacity-100' : 'opacity-45'
+            }`}
+          >
+            <div className="flex items-baseline justify-between gap-2 text-xs sm:text-sm mb-1.5">
               <span className="font-mono tabular-nums text-[#cfc7be] shrink-0">
-                {hasEnemyTarget
-                  ? `${hud.enemyTargetHp}/${hud.enemyTargetMaxHp}`
-                  : `Score ${hud.score}`}
+                {hasEnemyTarget ? `${hud.enemyTargetHp}/${hud.enemyTargetMaxHp}` : '—'}
               </span>
               <span className="font-semibold tracking-wide text-[#f2ece4] truncate">
-                {hasEnemyTarget ? hud.enemyTargetName : hud.zoneLabel}
+                {hasEnemyTarget ? hud.enemyTargetName : 'Enemy'}
               </span>
             </div>
-            <div className="h-2.5 w-full bg-[#242029] rounded-xs overflow-hidden mb-1.5">
+            <div className="h-3 w-full bg-[#242029] rounded-xs overflow-hidden">
               <div
                 className="h-full bg-[#d8573c] transition-[transform] duration-150 origin-right"
                 style={{ transform: `scaleX(${enemyHpPct / 100})` }}
               />
-            </div>
-
-            <div className="flex items-center justify-between gap-2 text-[10px] text-[#a39b93]">
-              <span className="truncate">
-                {hud.zoneLabel}
-                {hud.perspectiveMode === '2d' ? ' · 2D' : ''}
-              </span>
-              <span className="font-mono tabular-nums text-[#c9a25b] shrink-0">
-                {hud.activeEnemyCount > 0
-                  ? `${hud.activeEnemyCount} ${hud.activeEnemyCount === 1 ? 'Foe' : 'Foes'} · ${hud.score}`
-                  : `${hud.score} pts`}
-              </span>
             </div>
           </div>
 
