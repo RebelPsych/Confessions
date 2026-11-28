@@ -7,44 +7,88 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.webkit.ConsoleMessage;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 
 public class MainActivity extends Activity {
+    private static final String TAG = "ConfessionsApp";
     private static final String APP_HOST = "appassets.androidplatform.net";
     private static final String START_URL = "https://" + APP_HOST + "/index.html";
     private static final String ASSET_PREFIX = "www/";
     private static final long BACK_PRESS_WINDOW_MS = 2000L;
 
+    private FrameLayout rootContainer;
     private WebView webView;
     private long lastBackPressedMs = 0L;
 
-    @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        applyImmersiveMode();
+        try {
+            Window window = getWindow();
+            if (window != null) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
+
+            rootContainer = new FrameLayout(this);
+            rootContainer.setBackgroundColor(Color.parseColor("#0D0C0F"));
+            setContentView(rootContainer);
+
+            initWebView();
+
+            // Apply immersive mode AFTER setContentView so DecorView & InsetsController are initialized.
+            rootContainer.post(new Runnable() {
+                @Override
+                public void run() {
+                    applyImmersiveMode();
+                }
+            });
+        } catch (Throwable t) {
+            Log.e(TAG, "Failed to initialize Confessions", t);
+            showStartupError(t);
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private void initWebView() {
+        if (rootContainer == null) {
+            return;
+        }
+        rootContainer.removeAllViews();
 
         webView = new WebView(this);
+        webView.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
         webView.setBackgroundColor(Color.parseColor("#0D0C0F"));
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         webView.setVerticalScrollBarEnabled(false);
@@ -64,11 +108,60 @@ public class MainActivity extends Activity {
         settings.setAllowContentAccess(false);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
 
-        webView.setWebChromeClient(new WebChromeClient());
-        webView.setWebViewClient(new LocalAssetWebViewClient(getAssets()));
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onConsoleMessage(ConsoleMessage consoleMessage) {
+                if (consoleMessage != null && consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                    Log.e(TAG, "WebView JS Error: " + consoleMessage.message()
+                            + " (" + consoleMessage.sourceId() + ":" + consoleMessage.lineNumber() + ")");
+                }
+                return super.onConsoleMessage(consoleMessage);
+            }
+        });
 
-        setContentView(webView);
+        webView.setWebViewClient(new LocalAssetWebViewClient(this, getAssets()));
+
+        rootContainer.addView(webView);
         webView.loadUrl(START_URL);
+    }
+
+    void handleRenderProcessGone() {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (webView != null) {
+                        if (rootContainer != null) {
+                            rootContainer.removeView(webView);
+                        }
+                        webView.destroy();
+                        webView = null;
+                    }
+                    initWebView();
+                } catch (Throwable t) {
+                    Log.e(TAG, "Failed to recover WebView renderer", t);
+                    showStartupError(t);
+                }
+            }
+        });
+    }
+
+    private void showStartupError(Throwable t) {
+        try {
+            StringWriter sw = new StringWriter();
+            t.printStackTrace(new PrintWriter(sw));
+
+            ScrollView scrollView = new ScrollView(this);
+            scrollView.setBackgroundColor(Color.parseColor("#0D0C0F"));
+            TextView tv = new TextView(this);
+            tv.setTextColor(Color.parseColor("#F2ECE4"));
+            tv.setTextSize(12f);
+            tv.setPadding(32, 32, 32, 32);
+            tv.setText("Confessions failed to start:\n\n" + sw.toString());
+            scrollView.addView(tv);
+            setContentView(scrollView);
+        } catch (Throwable ignored) {
+        }
     }
 
     @Override
@@ -82,10 +175,16 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        applyImmersiveMode();
+        if (rootContainer != null) {
+            rootContainer.post(new Runnable() {
+                @Override
+                public void run() {
+                    applyImmersiveMode();
+                }
+            });
+        }
         if (webView != null) {
             webView.onResume();
-            webView.resumeTimers();
         }
     }
 
@@ -93,7 +192,6 @@ public class MainActivity extends Activity {
     protected void onPause() {
         if (webView != null) {
             webView.onPause();
-            webView.pauseTimers();
         }
         super.onPause();
     }
@@ -101,11 +199,17 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (webView != null) {
-            webView.loadUrl("about:blank");
-            webView.stopLoading();
-            webView.setWebChromeClient(null);
-            webView.setWebViewClient(null);
-            webView.destroy();
+            try {
+                if (rootContainer != null) {
+                    rootContainer.removeView(webView);
+                }
+                webView.loadUrl("about:blank");
+                webView.stopLoading();
+                webView.setWebChromeClient(null);
+                webView.setWebViewClient(null);
+                webView.destroy();
+            } catch (Throwable ignored) {
+            }
             webView = null;
         }
         super.onDestroy();
@@ -125,37 +229,54 @@ public class MainActivity extends Activity {
 
     @SuppressWarnings("deprecation")
     private void applyImmersiveMode() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            getWindow().setDecorFitsSystemWindows(false);
-            WindowInsetsController controller = getWindow().getInsetsController();
-            if (controller != null) {
-                controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
-                controller.setSystemBarsBehavior(
-                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        try {
+            Window window = getWindow();
+            if (window == null) {
+                return;
+            }
+            View decorView = window.getDecorView();
+            if (decorView == null) {
+                return;
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                window.setDecorFitsSystemWindows(false);
+                WindowInsetsController controller = decorView.getWindowInsetsController();
+                if (controller != null) {
+                    controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                    controller.setSystemBarsBehavior(
+                            WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    );
+                }
+            } else {
+                decorView.setSystemUiVisibility(
+                        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                | View.SYSTEM_UI_FLAG_FULLSCREEN
                 );
             }
-        } else {
-            View decorView = getWindow().getDecorView();
-            decorView.setSystemUiVisibility(
-                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                            | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                            | View.SYSTEM_UI_FLAG_FULLSCREEN
-            );
+        } catch (Throwable t) {
+            Log.w(TAG, "Could not apply immersive mode", t);
         }
     }
 
     private static final class LocalAssetWebViewClient extends WebViewClient {
+        private final MainActivity activity;
         private final AssetManager assets;
 
-        LocalAssetWebViewClient(AssetManager assets) {
+        LocalAssetWebViewClient(MainActivity activity, AssetManager assets) {
+            this.activity = activity;
             this.assets = assets;
         }
 
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            if (request == null) {
+                return null;
+            }
             Uri uri = request.getUrl();
             if (uri == null || !APP_HOST.equalsIgnoreCase(uri.getHost())) {
                 return null;
@@ -186,8 +307,18 @@ public class MainActivity extends Activity {
 
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            if (request == null) {
+                return true;
+            }
             Uri uri = request.getUrl();
             return uri == null || !APP_HOST.equalsIgnoreCase(uri.getHost());
+        }
+
+        @Override
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            Log.w(TAG, "WebView render process gone, reloading...");
+            activity.handleRenderProcessGone();
+            return true;
         }
 
         private static WebResourceResponse notFoundResponse() {
@@ -205,7 +336,7 @@ public class MainActivity extends Activity {
         private static String guessMimeType(String path) {
             String lower = path.toLowerCase(Locale.US);
             if (lower.endsWith(".html") || lower.endsWith(".htm")) return "text/html";
-            if (lower.endsWith(".js") || lower.endsWith(".mjs")) return "application/javascript";
+            if (lower.endsWith(".js") || lower.endsWith(".mjs")) return "text/javascript";
             if (lower.endsWith(".css")) return "text/css";
             if (lower.endsWith(".json")) return "application/json";
             if (lower.endsWith(".png")) return "image/png";

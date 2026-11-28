@@ -65,8 +65,12 @@ done < <(find "$BUILD_TMP/classes" -name "*.class" -print0)
   "${CLASS_FILES[@]}"
 
 echo "==> 5/6 Packaging and aligning APK..."
-cp "$BUILD_TMP/dex/classes.dex" "$BUILD_TMP/classes.dex"
-(cd "$BUILD_TMP" && jar uf unaligned.apk classes.dex)
+python3 - "$BUILD_TMP/unaligned.apk" "$BUILD_TMP/dex/classes.dex" <<'PYEOF'
+import sys, zipfile
+apk_path, dex_path = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(apk_path, "a") as zf:
+    zf.write(dex_path, "classes.dex", compress_type=zipfile.ZIP_STORED)
+PYEOF
 
 "$BUILD_TOOLS/zipalign" -f -p 4 "$BUILD_TMP/unaligned.apk" "$BUILD_TMP/aligned.apk"
 
@@ -94,6 +98,7 @@ fi
   --ks-key-alias "$KEY_ALIAS" \
   --ks-pass "pass:$KEY_PASS" \
   --key-pass "pass:$KEY_PASS" \
+  --min-sdk-version 24 \
   --v1-signing-enabled true \
   --v2-signing-enabled true \
   --v3-signing-enabled true \
@@ -101,6 +106,7 @@ fi
   --out "$APK_OUT" \
   "$BUILD_TMP/aligned.apk"
 
+"$BUILD_TOOLS/zipalign" -c -v 4 "$APK_OUT" > /dev/null
 "$BUILD_TOOLS/apksigner" verify --verbose "$APK_OUT"
 
 rm -rf "$BUILD_TMP" "$APP_SRC/assets/www"
