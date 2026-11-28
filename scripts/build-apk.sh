@@ -26,6 +26,11 @@ echo "==> 2/6 Staging web assets into Android APK..."
 rm -rf "$BUILD_TMP" "$APP_SRC/assets/www"
 mkdir -p "$BUILD_TMP/res-compiled" "$BUILD_TMP/gen" "$BUILD_TMP/classes" "$BUILD_TMP/dex" "$APP_SRC/assets/www" "$OUT_DIR"
 cp -R "$ROOT_DIR/dist/." "$APP_SRC/assets/www/"
+# Trim raw reference uploads not loaded at runtime to keep the APK lightweight
+rm -f \
+  "$APP_SRC/assets/www/assets/aistudio/1795166895562_d261ea53.jpg" \
+  "$APP_SRC/assets/www/assets/aistudio/1795166921853_e70ece40.jpg" \
+  "$APP_SRC/assets/www/assets/aistudio/file_000000001a2481f5a1974625e3199b1d_3d0427fd.png"
 
 echo "==> 3/6 Compiling Android resources (aapt2)..."
 "$BUILD_TOOLS/aapt2" compile \

@@ -66,6 +66,7 @@ export class GameEngine {
   private boundLoop: (timestamp: number) => void;
   private boundResize: () => void;
   private unsubscribers: Array<() => void> = [];
+  private basketballCallbacks: BasketballUpdateCallbacks;
 
   constructor() {
     this.bus = new EventBus();
@@ -94,6 +95,7 @@ export class GameEngine {
       this.enemies.registry
     );
 
+    this.basketballCallbacks = this.createBasketballCallbacks();
     this.boundLoop = this.frameLoop.bind(this);
     this.boundResize = () => this.renderer.resize();
 
@@ -378,7 +380,7 @@ export class GameEngine {
       return;
     }
 
-    const ballCallbacks = this.createBasketballCallbacks();
+    const ballCallbacks = this.basketballCallbacks;
     const ballPos = this.basketball.getBallPosition();
 
     this.elapsedStageSeconds += dt;
@@ -435,13 +437,17 @@ export class GameEngine {
       },
     });
 
-    // Prune defeated enemies after their 4-frame death animation and fade-out finish
-    this.entities = this.entities.filter(
-      (entity) =>
-        entity.kind !== EntityKind.Enemy ||
-        !entity.combat.isDead ||
-        entity.combat.deathTimer < 2.15
-    );
+    // Prune defeated enemies in-place after their 4-frame death animation and fade-out finish
+    for (let i = this.entities.length - 1; i >= 0; i--) {
+      const entity = this.entities[i];
+      if (
+        entity.kind === EntityKind.Enemy &&
+        entity.combat.isDead &&
+        entity.combat.deathTimer >= 2.15
+      ) {
+        this.entities.splice(i, 1);
+      }
+    }
 
     if (this.player) {
       this.camera.follow(this.player.position.x, this.player.facing, dt);

@@ -36,6 +36,9 @@ export class RenderPipeline {
   private assets: AssetRegistry;
   private animation: AnimationSystem;
   private dpr = 1;
+  private isMobilePerfMode = false;
+  private sortedEntities: GameEntity[] = [];
+  private vignetteCanvas: HTMLCanvasElement | null = null;
 
   constructor(assets: AssetRegistry, animation: AnimationSystem) {
     this.assets = assets;
@@ -56,7 +59,23 @@ export class RenderPipeline {
   resize(): void {
     if (!this.canvas || !this.ctx) return;
     const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    this.dpr = Math.min(rawDpr, 2);
+    const isTouchOrCompact =
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(pointer: coarse)').matches ||
+        navigator.maxTouchPoints > 0 ||
+        window.innerWidth <= 1024);
+
+    this.isMobilePerfMode = isTouchOrCompact;
+
+    if (isTouchOrCompact) {
+      // Lock mobile backing store to native 1280x720 (4x faster than 2560x1440 with 1:1 panel clarity)
+      this.dpr = 1;
+    } else {
+      const rect = this.canvas.getBoundingClientRect();
+      const physicalScale =
+        rect.width > 0 ? (rect.width * rawDpr) / GAME_CONFIG.LOGICAL_WIDTH : rawDpr;
+      this.dpr = Math.max(1, Math.min(rawDpr, 1.5, physicalScale));
+    }
 
     const targetW = Math.round(GAME_CONFIG.LOGICAL_WIDTH * this.dpr);
     const targetH = Math.round(GAME_CONFIG.LOGICAL_HEIGHT * this.dpr);
@@ -67,6 +86,8 @@ export class RenderPipeline {
     }
 
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    this.ctx.imageSmoothingEnabled = true;
+    this.ctx.imageSmoothingQuality = 'low';
   }
 
   render(frame: RenderFrameContext): void {
@@ -75,13 +96,12 @@ export class RenderPipeline {
     const W = GAME_CONFIG.LOGICAL_WIDTH;
     const H = GAME_CONFIG.LOGICAL_HEIGHT;
 
-    ctx.save();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'low';
 
-    // 1. Atmospheric base backdrop (fallback while illustrated panels load)
-    this.drawBackdrop(ctx, W, H);
-
-    // 2. Illustrated sequential side-scrolling stage panels (Confessions -> Back Alley)
+    // 1. Illustrated sequential side-scrolling stage panels (Confessions -> Back Alley -> Court)
     const hasIllustratedStage = this.drawBackgroundPanels(
       ctx,
       frame.level.backgroundPanels ?? [],
@@ -90,10 +110,21 @@ export class RenderPipeline {
       H
     );
 
+    // 2. Fallback atmospheric backdrop ONLY when illustrated panels haven't loaded yet
+    if (!hasIllustratedStage) {
+      this.drawBackdrop(ctx, W, H);
+    }
+
     // 3. Optional parallax layers
-    const sortedLayers = [...frame.level.parallaxLayers].sort((a, b) => a.zOrder - b.zOrder);
-    for (let i = 0; i < sortedLayers.length; i++) {
-      this.drawParallaxLayer(ctx, sortedLayers[i], frame.camera, W, frame.level.floorZMin);
+    const parallaxLayers = frame.level.parallaxLayers;
+    if (parallaxLayers.length > 0) {
+      const sortedLayers =
+        parallaxLayers.length === 1
+          ? parallaxLayers
+          : [...parallaxLayers].sort((a, b) => a.zOrder - b.zOrder);
+      for (let i = 0; i < sortedLayers.length; i++) {
+        this.drawParallaxLayer(ctx, sortedLayers[i], frame.camera, W, frame.level.floorZMin);
+      }
     }
 
     // 4. 2.5D floor plane (only draw drafting floor surface when no illustrated panels are active)
@@ -110,7 +141,16 @@ export class RenderPipeline {
         this.drawBasketballCourtFloorCue(ctx, frame.basketball, frame.camera);
       }
 
-      const sortedEntities = [...frame.entities].sort((a, b) => a.position.z - b.position.z);
+      // Reuse pre-allocated sort buffer to avoid per-frame GC allocations
+      const sortedEntities = this.sortedEntities;
+      sortedEntities.length = frame.entities.length;
+      for (let i = 0; i < frame.entities.length; i++) {
+        sortedEntities[i] = frame.entities[i];
+      }
+      if (sortedEntities.length > 1) {
+        sortedEntities.sort((a, b) => a.position.z - b.position.z);
+      }
+
       for (let i = 0; i < sortedEntities.length; i++) {
         this.drawEntityShadow(ctx, sortedEntities[i], frame.camera);
       }
@@ -165,10 +205,10 @@ export class RenderPipeline {
       }
     }
 
-    // 8. Subtle editorial vignette framing
-    this.drawVignette(ctx, W, H);
-
-    ctx.restore();
+    // 8. Subtle cached editorial vignette framing (skipped on mobile to avoid full-screen alpha overdraw)
+    if (!this.isMobilePerfMode) {
+      this.drawVignette(ctx, W, H);
+    }
   }
 
   private drawBackgroundPanels(
@@ -182,10 +222,6 @@ export class RenderPipeline {
 
     const offset = camera.getRenderOffset();
     let drewAny = false;
-
-    ctx.save();
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
 
     for (let i = 0; i < panels.length; i++) {
       const panel = panels[i];
@@ -206,7 +242,7 @@ export class RenderPipeline {
       drewAny = true;
     }
 
-    // Blend subtle vertical architectural shadow across panel seams for seamless transition
+    // Blend subtle vertical architectural shadow across panel seams when configured
     for (let i = 0; i < panels.length; i++) {
       const panel = panels[i];
       if (!panel.seamFeatherPx || panel.worldX <= 0) continue;
@@ -222,7 +258,6 @@ export class RenderPipeline {
       ctx.fillRect(seamX - half, 0, half * 2, H);
     }
 
-    ctx.restore();
     return drewAny;
   }
 
@@ -508,13 +543,9 @@ export class RenderPipeline {
         ctx.scale(assetScale, assetScale);
       }
 
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-
+      // Fast arcade hit-flash / windup feedback without expensive Skia ctx.filter stalls
       if (entity.render.hitFlashTimer > 0) {
-        ctx.filter = 'brightness(2.2)';
-      } else if (entity.ai?.behaviorState === 'windup') {
-        ctx.filter = 'brightness(1.22) contrast(1.08)';
+        ctx.globalAlpha = fadeAlpha * 0.62;
       }
 
       const resolvedRect =
@@ -778,8 +809,6 @@ export class RenderPipeline {
       ctx.rotate(raccoon.rotationRad);
     }
     ctx.scale(scale, scale);
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
 
     ctx.drawImage(
       asset.image,
@@ -1111,17 +1140,31 @@ export class RenderPipeline {
   }
 
   private drawVignette(ctx: CanvasRenderingContext2D, W: number, H: number): void {
-    const vig = ctx.createRadialGradient(
-      W * 0.5,
-      H * 0.5,
-      W * 0.34,
-      W * 0.5,
-      H * 0.5,
-      W * 0.72
-    );
-    vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    vig.addColorStop(1, 'rgba(6, 5, 8, 0.52)');
-    ctx.fillStyle = vig;
-    ctx.fillRect(0, 0, W, H);
+    if (!this.vignetteCanvas && typeof document !== 'undefined') {
+      const vw = 320;
+      const vh = 180;
+      const c = document.createElement('canvas');
+      c.width = vw;
+      c.height = vh;
+      const vctx = c.getContext('2d');
+      if (vctx) {
+        const vig = vctx.createRadialGradient(
+          vw * 0.5,
+          vh * 0.5,
+          vw * 0.34,
+          vw * 0.5,
+          vh * 0.5,
+          vw * 0.72
+        );
+        vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+        vig.addColorStop(1, 'rgba(6, 5, 8, 0.52)');
+        vctx.fillStyle = vig;
+        vctx.fillRect(0, 0, vw, vh);
+        this.vignetteCanvas = c;
+      }
+    }
+    if (this.vignetteCanvas) {
+      ctx.drawImage(this.vignetteCanvas, 0, 0, W, H);
+    }
   }
 }

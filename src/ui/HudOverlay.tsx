@@ -61,7 +61,7 @@ export function HudOverlay({
             </span>
           )}
           {hud.comboCount > 1 && (
-            <span className="font-display text-xl sm:text-2xl font-bold tabular-nums text-[#f2ece4] drop-shadow">
+            <span className="font-display text-xl sm:text-2xl font-bold tabular-nums text-[#f2ece4]">
               {hud.comboCount} Hit
             </span>
           )}
@@ -108,7 +108,7 @@ export function HudOverlay({
       {/* Subtle right-edge directional cue after raccoon bolts right or a brawl clears */}
       {hud.showAdvanceCue && (
         <div className="self-end my-auto pr-1 sm:pr-2">
-          <div className="flex items-center gap-1 bg-[#131116]/85 border border-[#c9a25b]/45 rounded-md px-3 py-1.5 text-[#f2ece4] animate-pulse">
+          <div className="flex items-center gap-1 bg-[#131116]/90 border border-[#c9a25b]/60 rounded-md px-3 py-1.5 text-[#f2ece4]">
             <span className="font-display text-sm font-semibold tracking-wider text-[#e6c280]">
               GO
             </span>

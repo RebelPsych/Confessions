@@ -117,7 +117,7 @@ export function GameShell() {
   return (
     <main className="fixed inset-0 flex items-center justify-center bg-[#09080b] overflow-hidden">
       {/* Locked 16:9 presentation frame that scales cleanly inside any landscape viewport */}
-      <div className="relative aspect-video w-[min(100vw,calc(100dvh*16/9))] max-h-[100dvh] bg-[#0d0c0f] border border-[#f2ece4]/10 shadow-2xl overflow-hidden">
+      <div className="relative aspect-video w-[min(100vw,calc(100dvh*16/9))] max-h-[100dvh] bg-[#0d0c0f] border border-[#f2ece4]/10 overflow-hidden">
         <CanvasStage engine={engine} />
 
         {menuState.screen === GameScreenState.Title && (

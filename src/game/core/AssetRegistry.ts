@@ -82,6 +82,34 @@ export interface LoadedImageEntry {
  */
 export class AssetRegistry {
   private entries = new Map<string, LoadedImageEntry>();
+  private processingQueue: Array<() => void> = [];
+  private isDrainingQueue = false;
+
+  private enqueueHeavyWork(task: () => void, highPriority = false): void {
+    if (highPriority) {
+      this.processingQueue.unshift(task);
+    } else {
+      this.processingQueue.push(task);
+    }
+    if (!this.isDrainingQueue) {
+      this.isDrainingQueue = true;
+      this.drainQueue();
+    }
+  }
+
+  private drainQueue(): void {
+    const next = this.processingQueue.shift();
+    if (!next) {
+      this.isDrainingQueue = false;
+      return;
+    }
+    next();
+    if (this.processingQueue.length > 0) {
+      setTimeout(() => this.drainQueue(), 0);
+    } else {
+      this.isDrainingQueue = false;
+    }
+  }
 
   registerImage(meta: IllustratedAssetMetadata): Promise<LoadedImageEntry | null> {
     const existing = this.entries.get(meta.id);
@@ -91,6 +119,7 @@ export class AssetRegistry {
 
     return new Promise((resolve) => {
       const image = new Image();
+      image.decoding = 'async';
       const entry: LoadedImageEntry = {
         meta,
         image,
@@ -106,16 +135,47 @@ export class AssetRegistry {
 
       image.onload = () => {
         if (meta.spriteSheet) {
-          this.processSpriteSheet(entry, image, meta.spriteSheet);
+          const isPlayerOrOpening = meta.id.includes('richard') || meta.id.includes('raccoon');
+          this.enqueueHeavyWork(() => {
+            this.processSpriteSheet(entry, image, meta.spriteSheet!);
+            entry.loaded = true;
+            resolve(entry);
+          }, isPlayerOrOpening);
         } else {
+          // Pre-scale oversized environment plates once to native 1280x720 so drawImage is a fast 1:1 blit
+          if (
+            meta.category === 'environment' &&
+            typeof document !== 'undefined' &&
+            (image.naturalWidth > 1280 || image.naturalHeight > 720)
+          ) {
+            const targetW = 1280;
+            const targetH = 720;
+            const plateCanvas = document.createElement('canvas');
+            plateCanvas.width = targetW;
+            plateCanvas.height = targetH;
+            const plateCtx = plateCanvas.getContext('2d', { alpha: false });
+            if (plateCtx) {
+              plateCtx.imageSmoothingEnabled = true;
+              plateCtx.imageSmoothingQuality = 'medium';
+              plateCtx.drawImage(image, 0, 0, targetW, targetH);
+              entry.image = plateCanvas;
+              entry.frameWidth = targetW;
+              entry.frameHeight = targetH;
+              entry.frames = [{ x: 0, y: 0, width: targetW, height: targetH }];
+              entry.loaded = true;
+              resolve(entry);
+              return;
+            }
+          }
+
           entry.frameWidth = meta.frameWidth ?? image.naturalWidth;
           entry.frameHeight = meta.frameHeight ?? image.naturalHeight;
           entry.frames = [
             { x: 0, y: 0, width: entry.frameWidth, height: entry.frameHeight },
           ];
+          entry.loaded = true;
+          resolve(entry);
         }
-        entry.loaded = true;
-        resolve(entry);
       };
       image.onerror = () => {
         entry.failed = true;
@@ -179,15 +239,28 @@ export class AssetRegistry {
           ? 'horizontal'
           : 'vertical';
 
-    // Copy original artwork onto an offscreen work canvas
+    // Pre-downsample oversized sheets (e.g. 1376x768 drawn at ~0.37x) before pixel flood-fill
+    // for 4x faster mobile processing & 4x lower memory with zero visible quality loss
+    const rawRenderScale = entry.meta.renderScale ?? 1;
+    const preScale =
+      rawRenderScale > 0 && rawRenderScale <= 0.55 && Math.max(srcW, srcH) > 900 ? 0.5 : 1;
+    const workW = Math.max(1, Math.round(srcW * preScale));
+    const workH = Math.max(1, Math.round(srcH * preScale));
+    if (preScale !== 1) {
+      entry.renderScale = rawRenderScale / preScale;
+    }
+
+    // Copy artwork onto an offscreen work canvas
     const workCanvas = document.createElement('canvas');
-    workCanvas.width = srcW;
-    workCanvas.height = srcH;
+    workCanvas.width = workW;
+    workCanvas.height = workH;
     const workCtx = workCanvas.getContext('2d', { willReadFrequently: true });
     if (!workCtx) return;
 
-    workCtx.drawImage(sourceImg, 0, 0);
-    const imgData = workCtx.getImageData(0, 0, srcW, srcH);
+    workCtx.imageSmoothingEnabled = preScale !== 1;
+    workCtx.imageSmoothingQuality = 'medium';
+    workCtx.drawImage(sourceImg, 0, 0, workW, workH);
+    const imgData = workCtx.getImageData(0, 0, workW, workH);
 
     if (config.removeExteriorWhiteBackground) {
       this.removeExteriorWhiteMatte(imgData);
@@ -195,7 +268,10 @@ export class AssetRegistry {
     }
 
     if (config.frameDetection === 'islands_2d') {
-      if (this.process2DIslandSheet(entry, imgData, srcW, srcH, count, config)) {
+      const minIslandPixels = Math.max(200, Math.round(1500 * preScale * preScale));
+      if (this.process2DIslandSheet(entry, imgData, workW, workH, count, config, minIslandPixels)) {
+        workCanvas.width = 1;
+        workCanvas.height = 1;
         return;
       }
     }
@@ -203,12 +279,12 @@ export class AssetRegistry {
     // Locate frame slices along the strip axis
     const rawSlices =
       config.frameDetection === 'content_gaps'
-        ? this.detectContentGapSlices(imgData, srcW, srcH, count, axis)
-        : this.computeFrameSlices(imgData, srcW, srcH, count, axis);
+        ? this.detectContentGapSlices(imgData, workW, workH, count, axis)
+        : this.computeFrameSlices(imgData, workW, workH, count, axis);
 
     // Measure opaque ink bounds and optional foot-stance horizontal anchor per frame
     const boundsList = rawSlices.map((slice) =>
-      this.measureOpaqueBounds(imgData, srcW, slice)
+      this.measureOpaqueBounds(imgData, workW, slice)
     );
 
     const anchorMode = config.horizontalAnchor ?? 'slice_center';
@@ -216,7 +292,7 @@ export class AssetRegistry {
       const b = boundsList[idx];
       if (!b) return slice.x + slice.width * 0.5;
       if (anchorMode === 'feet_center') {
-        return this.measureFeetCenterX(imgData, srcW, b);
+        return this.measureFeetCenterX(imgData, workW, b);
       }
       if (anchorMode === 'bounds_center') {
         return (b.minX + b.maxX) * 0.5;
@@ -299,10 +375,73 @@ export class AssetRegistry {
       });
     }
 
+    workCanvas.width = 1;
+    workCanvas.height = 1;
+
     entry.image = outCanvas;
     entry.frameWidth = cellW;
     entry.frameHeight = cellH;
     entry.frames = outputFrames;
+    this.bakeDownscaledStrip(entry);
+  }
+
+  /**
+   * Bakes large high-res sprite sheets down close to their rendered size once at load
+   * time so mobile GPUs sample compact 1:1 textures instead of multi-megabyte canvases.
+   */
+  private bakeDownscaledStrip(entry: LoadedImageEntry): void {
+    if (
+      typeof document === 'undefined' ||
+      !(entry.image instanceof HTMLCanvasElement) ||
+      entry.renderScale <= 0 ||
+      entry.renderScale >= 0.85 ||
+      entry.frames.length === 0
+    ) {
+      return;
+    }
+
+    const srcCanvas = entry.image;
+    const bakeScale = Math.min(1, entry.renderScale * 1.15);
+    const newCellW = Math.max(8, Math.round(entry.frameWidth * bakeScale));
+    const newCellH = Math.max(8, Math.round(entry.frameHeight * bakeScale));
+    const count = entry.frames.length;
+
+    const scaledCanvas = document.createElement('canvas');
+    scaledCanvas.width = newCellW * count;
+    scaledCanvas.height = newCellH;
+    const scaledCtx = scaledCanvas.getContext('2d');
+    if (!scaledCtx) return;
+
+    scaledCtx.imageSmoothingEnabled = true;
+    scaledCtx.imageSmoothingQuality = 'medium';
+
+    const newFrames: Rect[] = [];
+    for (let i = 0; i < count; i++) {
+      const f = entry.frames[i];
+      const destX = i * newCellW;
+      scaledCtx.drawImage(
+        srcCanvas,
+        f.x,
+        f.y,
+        f.width,
+        f.height,
+        destX,
+        0,
+        newCellW,
+        newCellH
+      );
+      newFrames.push({ x: destX, y: 0, width: newCellW, height: newCellH });
+    }
+
+    // Release the large temporary canvas backing store immediately
+    srcCanvas.width = 1;
+    srcCanvas.height = 1;
+
+    entry.image = scaledCanvas;
+    entry.frameWidth = newCellW;
+    entry.frameHeight = newCellH;
+    entry.frames = newFrames;
+    entry.renderScale = entry.renderScale / bakeScale;
   }
 
   /**
@@ -319,15 +458,17 @@ export class AssetRegistry {
     let tail = 0;
 
     const isExteriorWhite = (idx: number): boolean => {
-      const p = idx * 4;
-      const a = data[p + 3];
-      if (a < 16) return true;
+      const p = idx << 2;
+      if (data[p + 3] < 16) return true;
       const r = data[p];
+      if (r < 224) return false;
       const g = data[p + 1];
+      if (g < 224) return false;
       const b = data[p + 2];
-      const minC = Math.min(r, g, b);
-      const maxC = Math.max(r, g, b);
-      return minC >= 224 && maxC - minC <= 24;
+      if (b < 224) return false;
+      const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
+      const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+      return maxC - minC <= 24;
     };
 
     const enqueue = (x: number, y: number) => {
@@ -659,7 +800,8 @@ export class AssetRegistry {
     width: number,
     height: number,
     expectedCount: number,
-    config: SpriteSheetProcessingConfig
+    config: SpriteSheetProcessingConfig,
+    minIslandPixels = 1500
   ): boolean {
     const { data } = imgData;
     const total = width * height;
@@ -734,7 +876,7 @@ export class AssetRegistry {
         }
       }
 
-      if (pixelCount >= 1500) {
+      if (pixelCount >= minIslandPixels) {
         islands.push({ id: currentId, minX, maxX, minY, maxY, pixelCount });
       }
     }
@@ -844,6 +986,7 @@ export class AssetRegistry {
     entry.frameWidth = cellW;
     entry.frameHeight = cellH;
     entry.frames = outputFrames;
+    this.bakeDownscaledStrip(entry);
     return true;
   }
 
