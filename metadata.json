@@ -1,0 +1,6 @@
+{
+  "name": "Confessions",
+  "description": "Modular 2.5D illustrated beat-'em-up game engine and rendering foundation for Confessions, featuring 16:9 landscape presentation, mobile-first touch controls, side-scrolling automatic camera tracking, and decoupled gameplay systems.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

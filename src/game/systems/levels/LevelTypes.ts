@@ -1,0 +1,118 @@
+import { Vec3 } from '../../core/types';
+import { EnemySpawnRequest } from '../enemies/EnemyTypes';
+
+export interface BackgroundPanelDefinition {
+  id: string;
+  /** Registered illustrated 16:9 environment asset ID */
+  assetId: string;
+  /** Horizontal starting world X coordinate for this panel */
+  worldX: number;
+  /** Horizontal world width of this panel in logical pixels */
+  width: number;
+  /** Optional soft seam shadow width blended across the left edge */
+  seamFeatherPx?: number;
+}
+
+export interface ParallaxLayerDefinition {
+  id: string;
+  /** Scroll factor relative to camera X (0 = fixed sky, 0.3 = distant, 1.0 = world plane) */
+  scrollFactorX: number;
+  /** Vertical baseline offset in logical pixels */
+  offsetY: number;
+  /** Registered illustrated backdrop image ID (null in foundation stage) */
+  assetId: string | null;
+  /** Rendering order (lower draws behind) */
+  zOrder: number;
+  /** Optional subtle guide tint for architectural foundation mode */
+  guideOpacity?: number;
+}
+
+export interface MidWaveAmbushDefinition {
+  /** Number of defeated enemies in this zone required before ambush enters */
+  defeatCount: number;
+  /** Enemies spawned when the threshold is reached */
+  spawns: EnemySpawnRequest[];
+  /** Optional world callout & audio cue triggered on entrance */
+  calloutText?: string;
+  audioCueId?: string;
+}
+
+export interface EncounterZoneDefinition {
+  id: string;
+  label: string;
+  /** Player X coordinate that triggers this zone */
+  triggerX: number;
+  /** Horizontal camera lock boundaries while active */
+  cameraLockMinX: number;
+  cameraLockMaxX: number;
+  /** Waves of enemies spawned when this zone activates */
+  waves: EnemySpawnRequest[][];
+  /** Optional mid-fight reinforcement ambush (e.g. Knife Punk entering once half the punks are down) */
+  midWaveAmbush?: MidWaveAmbushDefinition;
+}
+
+export interface BasketballCourtConfig {
+  /** Horizontal bounds of the basketball court area */
+  courtMinX: number;
+  courtMaxX: number;
+  courtMinZ: number;
+  courtMaxZ: number;
+  /** Initial resting/bouncing ball world position */
+  ballSpawn: Vec3;
+  /** Calibrated basket rim center world X */
+  hoopRimX: number;
+  /** Calibrated basket rim screen-projected Y */
+  hoopRimScreenY: number;
+  /** Calibrated Z-lane aligned directly with the painted key & hoop */
+  hoopLaneZ: number;
+  /** Allowed ±Z tolerance around hoopLaneZ to sink a basket */
+  hoopLaneTolerance: number;
+}
+
+export interface FloorBoundaryPoint {
+  /** World X coordinate (sorted ascending) */
+  x: number;
+  /** Minimum walkable Z (back wall / curb boundary at this X) */
+  zMin: number;
+  /** Optional maximum walkable Z override (defaults to level.floorZMax) */
+  zMax?: number;
+}
+
+export interface StageObstacleDefinition {
+  id: string;
+  label: string;
+  /** Solid 2.5D ground-plane blocking bounds in world coordinates */
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  /**
+   * Optional jump-clearance height in logical pixels.
+   * When omitted, the obstacle blocks at all elevations (walls, pillars, tall props).
+   */
+  height?: number;
+}
+
+export interface LevelDefinition {
+  id: string;
+  title: string;
+  subtitle: string;
+  /** Total scrollable horizontal world width in logical pixels */
+  worldWidth: number;
+  /** 2.5D walkable floor plane Z bounds (in logical screen-projected Y coordinates) */
+  floorZMin: number;
+  floorZMax: number;
+  /** Optional piecewise-linear walkable floor profile matching angled walls & corners */
+  floorProfile?: FloorBoundaryPoint[];
+  /** Optional solid environmental obstacles (dumpsters, steps, pillars, barrels, trash cans) */
+  obstacles?: StageObstacleDefinition[];
+  /** Optional interactive basketball court section config */
+  basketballCourt?: BasketballCourtConfig;
+  playerSpawn: Vec3;
+  /** Sequential side-scrolling illustrated background panels */
+  backgroundPanels?: BackgroundPanelDefinition[];
+  parallaxLayers: ParallaxLayerDefinition[];
+  encounterZones: EncounterZoneDefinition[];
+  /** Optional horizontal exit trigger X coordinate to clear the stage */
+  stageExitX?: number;
+}
