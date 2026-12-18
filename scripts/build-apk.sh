@@ -26,11 +26,38 @@ echo "==> 2/6 Staging web assets into Android APK..."
 rm -rf "$BUILD_TMP" "$APP_SRC/assets/www"
 mkdir -p "$BUILD_TMP/res-compiled" "$BUILD_TMP/gen" "$BUILD_TMP/classes" "$BUILD_TMP/dex" "$APP_SRC/assets/www" "$OUT_DIR"
 cp -R "$ROOT_DIR/dist/." "$APP_SRC/assets/www/"
-# Trim raw reference uploads not loaded at runtime to keep the APK lightweight
-rm -f \
-  "$APP_SRC/assets/www/assets/aistudio/1795166895562_d261ea53.jpg" \
-  "$APP_SRC/assets/www/assets/aistudio/1795166921853_e70ece40.jpg" \
-  "$APP_SRC/assets/www/assets/aistudio/file_000000001a2481f5a1974625e3199b1d_3d0427fd.png"
+# Trim unreferenced raw uploads/sheets not loaded at runtime to keep the APK lightweight
+python3 - "$ROOT_DIR" "$APP_SRC/assets/www" <<'PYEOF'
+import os, sys
+
+root_dir, www_dir = sys.argv[1], sys.argv[2]
+corpus_parts = []
+for target in (os.path.join(root_dir, "src"), os.path.join(root_dir, "index.html")):
+    if os.path.isfile(target):
+        with open(target, "r", encoding="utf-8", errors="ignore") as f:
+            corpus_parts.append(f.read())
+    elif os.path.isdir(target):
+        for dp, _, fns in os.walk(target):
+            for fn in fns:
+                if fn.endswith((".ts", ".tsx", ".js", ".jsx", ".css", ".html", ".json")):
+                    with open(os.path.join(dp, fn), "r", encoding="utf-8", errors="ignore") as f:
+                        corpus_parts.append(f.read())
+corpus = "\n".join(corpus_parts)
+
+removed = 0
+saved = 0
+for rel in ("assets/aistudio", "src/assets/images"):
+    target_dir = os.path.join(www_dir, rel)
+    if not os.path.isdir(target_dir):
+        continue
+    for fn in os.listdir(target_dir):
+        full = os.path.join(target_dir, fn)
+        if os.path.isfile(full) and fn not in corpus:
+            saved += os.path.getsize(full)
+            os.remove(full)
+            removed += 1
+print(f"    Trimmed {removed} unreferenced asset(s) ({saved / 1048576:.1f} MB)")
+PYEOF
 
 echo "==> 3/6 Compiling Android resources (aapt2)..."
 "$BUILD_TOOLS/aapt2" compile \
