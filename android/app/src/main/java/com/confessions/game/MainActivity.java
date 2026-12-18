@@ -2,6 +2,8 @@ package com.confessions.game;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.res.AssetManager;
 import android.graphics.Color;
 import android.net.Uri;
@@ -28,6 +30,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PrintWriter;
@@ -106,11 +109,14 @@ public class MainActivity extends Activity {
         settings.setSupportZoom(false);
         settings.setBuiltInZoomControls(false);
         settings.setDisplayZoomControls(false);
-        settings.setUseWideViewPort(true);
-        settings.setLoadWithOverviewMode(true);
+        settings.setUseWideViewPort(false);
+        settings.setLoadWithOverviewMode(false);
+        settings.setTextZoom(100);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
-        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+
+        clearCacheIfAppUpdated(webView);
 
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -189,6 +195,7 @@ public class MainActivity extends Activity {
         }
         if (webView != null) {
             webView.onResume();
+            webView.resumeTimers();
         }
     }
 
@@ -196,8 +203,26 @@ public class MainActivity extends Activity {
     protected void onPause() {
         if (webView != null) {
             webView.onPause();
+            webView.pauseTimers();
         }
         super.onPause();
+    }
+
+    private void clearCacheIfAppUpdated(WebView view) {
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            long currentVersion = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? info.getLongVersionCode()
+                    : info.versionCode;
+            SharedPreferences prefs = getSharedPreferences("confessions_webview_prefs", MODE_PRIVATE);
+            long lastVersion = prefs.getLong("last_version_code", -1L);
+            if (lastVersion != currentVersion) {
+                view.clearCache(true);
+                prefs.edit().putLong("last_version_code", currentVersion).apply();
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Could not verify WebView cache version", t);
+        }
     }
 
     @Override
@@ -297,15 +322,84 @@ public class MainActivity extends Activity {
             }
 
             try {
-                InputStream stream = assets.open(ASSET_PREFIX + normalized);
                 String mimeType = guessMimeType(normalized);
                 String encoding = isTextMime(mimeType) ? "UTF-8" : null;
+                Map<String, String> reqHeaders = request.getRequestHeaders();
+                String rangeHeader = null;
+                if (reqHeaders != null) {
+                    for (Map.Entry<String, String> entry : reqHeaders.entrySet()) {
+                        if ("range".equalsIgnoreCase(entry.getKey())) {
+                            rangeHeader = entry.getValue();
+                            break;
+                        }
+                    }
+                }
+
                 Map<String, String> headers = new HashMap<>();
                 headers.put("Access-Control-Allow-Origin", "*");
-                headers.put("Cache-Control", "no-cache");
+                headers.put("Cache-Control", "no-store, no-cache, must-revalidate");
+                headers.put("Accept-Ranges", "bytes");
+
+                if (rangeHeader != null && rangeHeader.toLowerCase(Locale.US).startsWith("bytes=")) {
+                    byte[] data = readAllBytes(assets.open(ASSET_PREFIX + normalized));
+                    int total = data.length;
+                    int start = 0;
+                    int end = total - 1;
+                    String spec = rangeHeader.substring(6).trim();
+                    int commaIdx = spec.indexOf(',');
+                    if (commaIdx >= 0) {
+                        spec = spec.substring(0, commaIdx).trim();
+                    }
+                    int dashIdx = spec.indexOf('-');
+                    if (dashIdx >= 0) {
+                        String startStr = spec.substring(0, dashIdx).trim();
+                        String endStr = spec.substring(dashIdx + 1).trim();
+                        try {
+                            if (!startStr.isEmpty()) {
+                                start = Integer.parseInt(startStr);
+                            }
+                            if (!endStr.isEmpty()) {
+                                end = Integer.parseInt(endStr);
+                            }
+                        } catch (NumberFormatException ignored) {
+                            start = 0;
+                            end = total - 1;
+                        }
+                    }
+                    if (total == 0) {
+                        headers.put("Content-Length", "0");
+                        return new WebResourceResponse(mimeType, encoding, 200, "OK", headers, new ByteArrayInputStream(data));
+                    }
+                    start = Math.max(0, Math.min(start, total - 1));
+                    end = Math.max(start, Math.min(end, total - 1));
+                    int length = end - start + 1;
+                    headers.put("Content-Range", "bytes " + start + "-" + end + "/" + total);
+                    headers.put("Content-Length", String.valueOf(length));
+                    return new WebResourceResponse(
+                            mimeType,
+                            encoding,
+                            206,
+                            "Partial Content",
+                            headers,
+                            new ByteArrayInputStream(data, start, length)
+                    );
+                }
+
+                InputStream stream = assets.open(ASSET_PREFIX + normalized);
                 return new WebResourceResponse(mimeType, encoding, 200, "OK", headers, stream);
             } catch (IOException ex) {
                 return notFoundResponse();
+            }
+        }
+
+        private static byte[] readAllBytes(InputStream in) throws IOException {
+            try (InputStream input = in; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = input.read(buf)) >= 0) {
+                    out.write(buf, 0, n);
+                }
+                return out.toByteArray();
             }
         }
 
@@ -346,6 +440,8 @@ public class MainActivity extends Activity {
             if (lower.endsWith(".png")) return "image/png";
             if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
             if (lower.endsWith(".webp")) return "image/webp";
+            if (lower.endsWith(".gif")) return "image/gif";
+            if (lower.endsWith(".avif")) return "image/avif";
             if (lower.endsWith(".svg")) return "image/svg+xml";
             if (lower.endsWith(".ico")) return "image/x-icon";
             if (lower.endsWith(".woff2")) return "font/woff2";
@@ -353,7 +449,12 @@ public class MainActivity extends Activity {
             if (lower.endsWith(".ttf")) return "font/ttf";
             if (lower.endsWith(".wav")) return "audio/wav";
             if (lower.endsWith(".mp3")) return "audio/mpeg";
+            if (lower.endsWith(".m4a")) return "audio/mp4";
+            if (lower.endsWith(".aac")) return "audio/aac";
+            if (lower.endsWith(".flac")) return "audio/flac";
             if (lower.endsWith(".ogg")) return "audio/ogg";
+            if (lower.endsWith(".webm")) return "video/webm";
+            if (lower.endsWith(".mp4")) return "video/mp4";
             return "application/octet-stream";
         }
 

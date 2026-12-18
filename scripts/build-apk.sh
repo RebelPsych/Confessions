@@ -60,13 +60,29 @@ print(f"    Trimmed {removed} unreferenced asset(s) ({saved / 1048576:.1f} MB)")
 PYEOF
 
 echo "==> 3/6 Compiling Android resources (aapt2)..."
+MANIFEST_FILE="$APP_SRC/AndroidManifest.xml"
+if [ -n "${ANDROID_VERSION_CODE:-}" ] || [ -n "${ANDROID_VERSION_NAME:-}" ]; then
+  MANIFEST_FILE="$BUILD_TMP/AndroidManifest.xml"
+  python3 - "$APP_SRC/AndroidManifest.xml" "$MANIFEST_FILE" "${ANDROID_VERSION_CODE:-}" "${ANDROID_VERSION_NAME:-}" <<'PYEOF'
+import re, sys
+src_path, dst_path, vcode, vname = sys.argv[1:5]
+content = open(src_path, "r", encoding="utf-8").read()
+if vcode:
+    content = re.sub(r'android:versionCode="[^"]+"', f'android:versionCode="{vcode}"', content, count=1)
+if vname:
+    content = re.sub(r'android:versionName="[^"]+"', f'android:versionName="{vname}"', content, count=1)
+open(dst_path, "w", encoding="utf-8").write(content)
+print(f"    Patched APK version -> code={vcode or 'default'}, name={vname or 'default'}")
+PYEOF
+fi
+
 "$BUILD_TOOLS/aapt2" compile \
   --dir "$APP_SRC/res" \
   -o "$BUILD_TMP/res-compiled/resources.zip"
 
 "$BUILD_TOOLS/aapt2" link \
   -I "$PLATFORM_JAR" \
-  --manifest "$APP_SRC/AndroidManifest.xml" \
+  --manifest "$MANIFEST_FILE" \
   -A "$APP_SRC/assets" \
   --java "$BUILD_TMP/gen" \
   -o "$BUILD_TMP/unaligned.apk" \
@@ -140,6 +156,27 @@ fi
 
 "$BUILD_TOOLS/zipalign" -c -v 4 "$APK_OUT" > /dev/null
 "$BUILD_TOOLS/apksigner" verify --verbose "$APK_OUT"
+
+python3 - "$ROOT_DIR" "$APK_OUT" <<'PYEOF'
+import os, re, sys, zipfile
+root_dir, apk_path = sys.argv[1], sys.argv[2]
+refs = set()
+for dp, _, fns in os.walk(os.path.join(root_dir, "src")):
+    for fn in fns:
+        if fn.endswith((".ts", ".tsx", ".js", ".jsx", ".css", ".html", ".json")):
+            text = open(os.path.join(dp, fn), "r", encoding="utf-8", errors="ignore").read()
+            for m in re.findall(r"/(assets/aistudio/[^\"'`\s)]+|src/assets/images/[^\"'`\s)]+)", text):
+                refs.add("assets/www/" + m)
+with zipfile.ZipFile(apk_path, "r") as z:
+    names = set(z.namelist())
+missing = sorted(r for r in refs if r not in names)
+if missing:
+    print(f"ERROR: {len(missing)} referenced runtime asset(s) missing from APK:", file=sys.stderr)
+    for m in missing:
+        print(f"  - {m}", file=sys.stderr)
+    sys.exit(1)
+print(f"    Verified all {len(refs)} runtime asset(s) present in APK.")
+PYEOF
 
 rm -rf "$BUILD_TMP" "$APP_SRC/assets/www"
 ls -lh "$APK_OUT"

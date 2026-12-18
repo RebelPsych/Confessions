@@ -441,13 +441,28 @@ export class GameEngine {
       }
     }
     this.menus.setScreen(GameScreenState.Playing);
+    this.audio.setMusicPaused(false);
+    this.syncStageMusic(this.levels.getActiveLevel().id);
     this.bus.emit('engine:started', { stageId: this.levels.getActiveLevel().id });
     this.pushHudSnapshot();
+  }
+
+  private static readonly SUBWAY_MUSIC_SRC = '/assets/aistudio/5-Got-a-Light_8cd76f7c.MP4';
+
+  private syncStageMusic(stageId: string): void {
+    const isSubway =
+      stageId === 'subway_metro_train' || stageId === 'subway_exit_platform';
+    if (isSubway && this.menus.getScreen() === GameScreenState.Playing) {
+      this.audio.setMusicTrack(GameEngine.SUBWAY_MUSIC_SRC, 0.72);
+    } else {
+      this.audio.setMusicTrack(null);
+    }
   }
 
   pauseGame(): void {
     if (this.menus.getScreen() !== GameScreenState.Playing) return;
     this.audio.playCue('ui_pause');
+    this.audio.setMusicPaused(true);
     this.input.clearAll();
     this.menus.setScreen(GameScreenState.Paused);
   }
@@ -455,6 +470,7 @@ export class GameEngine {
   resumeGame(): void {
     if (this.menus.getScreen() !== GameScreenState.Paused) return;
     this.audio.unlock();
+    this.audio.setMusicPaused(false);
     this.audio.playCue('ui_select');
     this.input.clearAll();
     this.menus.setScreen(GameScreenState.Playing);
@@ -479,6 +495,8 @@ export class GameEngine {
     const defaultId = this.levels.registry.getDefaultLevel().id;
     this.loadStage(defaultId);
     this.menus.setScreen(GameScreenState.Title);
+    this.audio.setMusicPaused(false);
+    this.audio.setMusicTrack(null);
     if (!this.menus.getSettings().muted) {
       this.audio.setRainAmbience(true, 0.34);
     }
@@ -524,6 +542,8 @@ export class GameEngine {
     }
 
     this.menus.setScreen(GameScreenState.Playing);
+    this.audio.setMusicPaused(false);
+    this.syncStageMusic(stageId);
     this.bus.emit('engine:started', { stageId });
     this.pushHudSnapshot();
   }
@@ -545,6 +565,8 @@ export class GameEngine {
     this.lastLeanAudioStage = 0;
     this.loadStage(this.levels.registry.getDefaultLevel().id);
     this.menus.setScreen(GameScreenState.Title);
+    this.audio.setMusicPaused(false);
+    this.audio.setMusicTrack(null);
     if (!this.menus.getSettings().muted) {
       this.audio.setRainAmbience(true, 0.34);
     }
@@ -808,6 +830,7 @@ export class GameEngine {
       this.levels.getDesiredCameraYAt(this.player.position.x)
     );
     this.prevCameraX = this.camera.getX();
+    this.syncStageMusic(targetLevel.id);
     this.pushHudSnapshot();
   }
 

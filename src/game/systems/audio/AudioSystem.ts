@@ -20,6 +20,11 @@ export class AudioSystem {
   private rainGain: GainNode | null = null;
   private rainTargetActive = false;
   private rainTargetVolume = 0.28;
+  private musicEl: HTMLAudioElement | null = null;
+  private musicTargetSrc: string | null = null;
+  private musicTargetVolume = 0.55;
+  private musicPaused = false;
+  private musicFadeRaf: number | null = null;
   private settings: AudioVolumeSettings = {
     muted: false,
     masterVolume: 0.75,
@@ -146,6 +151,128 @@ export class AudioSystem {
     } else if (this.context && this.context.state === 'running' && this.rainTargetActive) {
       this.ensureRainLoopRunning();
     }
+
+    if (this.musicTargetSrc && !this.musicPaused) {
+      this.ensureMusicPlayback();
+    }
+  }
+
+  /**
+   * Starts, switches, or smoothly fades out a looping external music track (such as the
+   * subway MP4 soundtrack). Volume follows masterVolume * musicVolume and mute settings.
+   */
+  setMusicTrack(src: string | null, targetVolume = 0.55): void {
+    if (typeof window === 'undefined') return;
+    this.musicTargetSrc = src;
+    this.musicTargetVolume = targetVolume;
+
+    if (!src) {
+      this.fadeMusicTo(0, 420, () => {
+        if (!this.musicTargetSrc && this.musicEl) {
+          this.musicEl.pause();
+        }
+      });
+      return;
+    }
+
+    if (!this.musicEl) {
+      const el = new Audio();
+      el.loop = true;
+      el.preload = 'auto';
+      el.volume = 0;
+      el.setAttribute('playsinline', '');
+      this.musicEl = el;
+    }
+
+    const currentSrc = this.musicEl.getAttribute('data-src');
+    if (currentSrc !== src) {
+      this.musicEl.pause();
+      this.musicEl.src = src;
+      this.musicEl.setAttribute('data-src', src);
+      this.musicEl.currentTime = 0;
+      this.musicEl.volume = 0;
+    }
+
+    if (!this.musicPaused) {
+      this.ensureMusicPlayback();
+    }
+  }
+
+  setMusicPaused(paused: boolean): void {
+    this.musicPaused = paused;
+    if (!this.musicEl) return;
+    if (paused) {
+      this.fadeMusicTo(0, 180, () => {
+        if (this.musicPaused && this.musicEl) {
+          this.musicEl.pause();
+        }
+      });
+    } else if (this.musicTargetSrc) {
+      this.ensureMusicPlayback();
+    }
+  }
+
+  private getEffectiveMusicVolume(): number {
+    if (this.settings.muted || !this.musicTargetSrc || this.musicPaused) return 0;
+    return Math.max(
+      0,
+      Math.min(1, this.settings.masterVolume * this.settings.musicVolume * this.musicTargetVolume)
+    );
+  }
+
+  private ensureMusicPlayback(): void {
+    if (!this.musicEl || !this.musicTargetSrc || this.musicPaused) return;
+    const targetVol = this.getEffectiveMusicVolume();
+    if (this.musicEl.paused) {
+      const playPromise = this.musicEl.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise
+          .then(() => {
+            if (!this.musicPaused && this.musicTargetSrc) {
+              this.fadeMusicTo(this.getEffectiveMusicVolume(), 650);
+            }
+          })
+          .catch(() => {
+            // Autoplay blocked until next user gesture; unlock() will retry
+          });
+      } else {
+        this.fadeMusicTo(targetVol, 650);
+      }
+    } else {
+      this.fadeMusicTo(targetVol, 220);
+    }
+  }
+
+  private fadeMusicTo(targetVol: number, durationMs: number, onComplete?: () => void): void {
+    if (this.musicFadeRaf !== null) {
+      cancelAnimationFrame(this.musicFadeRaf);
+      this.musicFadeRaf = null;
+    }
+    const el = this.musicEl;
+    if (!el) {
+      onComplete?.();
+      return;
+    }
+    const clampedTarget = Math.max(0, Math.min(1, targetVol));
+    const startVol = el.volume;
+    if (Math.abs(startVol - clampedTarget) < 0.005 || durationMs <= 0) {
+      el.volume = clampedTarget;
+      onComplete?.();
+      return;
+    }
+    const startTime = performance.now();
+    const tick = (now: number) => {
+      if (this.musicEl !== el) return;
+      const t = Math.min(1, (now - startTime) / durationMs);
+      el.volume = Math.max(0, Math.min(1, startVol + (clampedTarget - startVol) * t));
+      if (t < 1) {
+        this.musicFadeRaf = requestAnimationFrame(tick);
+      } else {
+        this.musicFadeRaf = null;
+        onComplete?.();
+      }
+    };
+    this.musicFadeRaf = requestAnimationFrame(tick);
   }
 
   /**
@@ -249,12 +376,16 @@ export class AudioSystem {
   }
 
   private applyVolumes(): void {
-    if (!this.context || !this.masterGain || !this.sfxGain || !this.musicGain) return;
-    const now = this.context.currentTime;
-    const master = this.settings.muted ? 0 : this.settings.masterVolume;
-    this.masterGain.gain.setTargetAtTime(master, now, 0.015);
-    this.sfxGain.gain.setTargetAtTime(this.settings.sfxVolume, now, 0.015);
-    this.musicGain.gain.setTargetAtTime(this.settings.musicVolume, now, 0.015);
+    if (this.context && this.masterGain && this.sfxGain && this.musicGain) {
+      const now = this.context.currentTime;
+      const master = this.settings.muted ? 0 : this.settings.masterVolume;
+      this.masterGain.gain.setTargetAtTime(master, now, 0.015);
+      this.sfxGain.gain.setTargetAtTime(this.settings.sfxVolume, now, 0.015);
+      this.musicGain.gain.setTargetAtTime(this.settings.musicVolume, now, 0.015);
+    }
+    if (this.musicEl) {
+      this.fadeMusicTo(this.getEffectiveMusicVolume(), 120);
+    }
   }
 
   async registerCue(cue: AudioCueDefinition): Promise<void> {
@@ -302,6 +433,20 @@ export class AudioSystem {
         // Already stopped
       }
       this.activeMusicSource = null;
+    }
+    this.musicTargetSrc = null;
+    if (this.musicFadeRaf !== null) {
+      cancelAnimationFrame(this.musicFadeRaf);
+      this.musicFadeRaf = null;
+    }
+    if (this.musicEl) {
+      try {
+        this.musicEl.pause();
+        this.musicEl.src = '';
+      } catch {
+        // Ignore cleanup errors
+      }
+      this.musicEl = null;
     }
   }
 
