@@ -1,6 +1,6 @@
 import { AssetRegistry } from '../core/AssetRegistry';
 import { AnimationRegistry } from '../systems/animation/AnimationRegistry';
-import { AnimationFrame, AnimationSet } from '../systems/animation/AnimationTypes';
+import { AnimationSet } from '../systems/animation/AnimationTypes';
 
 export const RICHARD_ASSET_IDS = {
   walkSheet: 'richard_walk_spritesheet',
@@ -13,25 +13,38 @@ export const RICHARD_ASSET_IDS = {
 
 export const RICHARD_ANIMATION_SET_ID = 'richard';
 
+/**
+ * Richard — Noir Agent 24-frame HD Sprite Sheet (6x4 grid, 368x300 cells, 280px standing height):
+ * - Row 0 (0..6):   0 = Front; 1 = Idle 3/4; 2..6 = Walk 1..5
+ * - Row 1 (7..12):  7..9 = Punch Attack 1..3; 10..12 = Kick Attack 4..6
+ * - Row 2 (13..17): 13 = Combat Stance; 14 = Defensive Guard; 15 = Recoil; 16 = Counter Strike; 17 = Lunge
+ * - Row 3 (18..23): 18 = Hit Reel; 19 = Knockback; 20 = Falling (fedora flying); 21 = Impact; 22 = Collapsing; 23 = Defeated
+ *
+ * Scaled so 280px standing height * renderScale (160/280) * visualScale (1.56) = ~250px hero height,
+ * matching Richard's dedicated jump, smoking, and wall-lean sheets pixel-for-pixel.
+ */
 export const RICHARD_WALK_CONFIG = {
-  src: '/assets/aistudio/Richard_Walk_Spritesheet_668f20f8.png',
-  frameCount: 6,
-  fps: 8,
+  src: '/assets/aistudio/richard_hd_clean.png',
+  frameCount: 24,
+  gridCols: 6,
+  gridRows: 4,
+  fps: 9.5,
   /** Arcade beat-'em-up hero scale (~250px tall) matching Confessions doorway & alley architecture */
   visualScale: 1.56,
-  idleFrameIndex: 2,
+  renderScale: 160 / 280,
+  idleFrameIndex: 1,
 } as const;
 
 export const RICHARD_PUNCH_CONFIG = {
-  src: '/assets/aistudio/Richard_Punch_Sheet_9cfebee0.png',
-  frameCount: 5,
-  renderScale: 160 / 231,
+  src: '/assets/aistudio/richard_hd_clean.png',
+  frameCount: 24,
+  renderScale: 160 / 280,
 } as const;
 
 export const RICHARD_KICK_CONFIG = {
-  src: '/src/assets/images/richard_kick_clean.jpg',
-  frameCount: 4,
-  renderScale: 160 / 592,
+  src: '/assets/aistudio/richard_hd_clean.png',
+  frameCount: 24,
+  renderScale: 160 / 280,
 } as const;
 
 export const RICHARD_JUMP_CONFIG = {
@@ -47,35 +60,14 @@ export const RICHARD_SMOKE_CONFIG = {
 } as const;
 
 export const RICHARD_LEAN_SMOKE_CONFIG = {
-  src: '/assets/aistudio/image_cd57b577.jpg',
+  src: '/assets/aistudio/richard_lean_smoke_clean.png',
   frameCount: 10,
   gridCols: 5,
   gridRows: 2,
   renderScale: 160 / 252,
 } as const;
 
-function buildSequentialWalkFrames(frameCount: number, fps: number): AnimationFrame[] {
-  const frameDuration = 1 / fps;
-  return Array.from({ length: frameCount }, (_, index) => {
-    const events: string[] = [];
-    if (index === 0 || index === 3) {
-      events.push('footstep');
-    }
-    return {
-      frameIndex: index,
-      duration: frameDuration,
-      squashStretch: { x: 1, y: 1 },
-      events: events.length > 0 ? events : undefined,
-    };
-  });
-}
-
 export function createRichardAnimationSet(): AnimationSet {
-  const walkFrames = buildSequentialWalkFrames(
-    RICHARD_WALK_CONFIG.frameCount,
-    RICHARD_WALK_CONFIG.fps
-  );
-
   return {
     id: RICHARD_ANIMATION_SET_ID,
     clips: {
@@ -84,18 +76,22 @@ export function createRichardAnimationSet(): AnimationSet {
         assetId: RICHARD_ASSET_IDS.walkSheet,
         loop: true,
         frames: [
-          {
-            frameIndex: RICHARD_WALK_CONFIG.idleFrameIndex,
-            duration: 0.5,
-            squashStretch: { x: 1, y: 1 },
-          },
+          { frameIndex: 1, duration: 0.36, squashStretch: { x: 1, y: 1 } },
+          { frameIndex: 1, duration: 0.32, squashStretch: { x: 1.01, y: 0.99 } },
+          { frameIndex: 1, duration: 0.36, squashStretch: { x: 1, y: 1 } },
         ],
       },
       walk: {
         id: 'walk',
         assetId: RICHARD_ASSET_IDS.walkSheet,
         loop: true,
-        frames: walkFrames,
+        frames: [
+          { frameIndex: 2, duration: 0.1, squashStretch: { x: 1, y: 1 }, events: ['footstep'] },
+          { frameIndex: 3, duration: 0.1, squashStretch: { x: 1.01, y: 0.99 } },
+          { frameIndex: 4, duration: 0.1, squashStretch: { x: 1, y: 1 } },
+          { frameIndex: 5, duration: 0.1, squashStretch: { x: 1.01, y: 0.99 }, events: ['footstep'] },
+          { frameIndex: 6, duration: 0.1, squashStretch: { x: 1, y: 1 } },
+        ],
       },
       /**
        * Dedicated 4-frame jump cycle with billowing trench coat:
@@ -117,60 +113,55 @@ export function createRichardAnimationSet(): AnimationSet {
       },
       land: {
         id: 'land',
-        assetId: RICHARD_ASSET_IDS.jumpSheet,
+        assetId: RICHARD_ASSET_IDS.walkSheet,
         loop: false,
         nextClipId: 'idle',
         frames: [
-          {
-            frameIndex: 0,
-            duration: 0.085,
-            squashStretch: { x: 1.03, y: 0.96 },
-          },
+          { frameIndex: 17, duration: 0.055, squashStretch: { x: 1.04, y: 0.95 } },
+          { frameIndex: 13, duration: 0.055, squashStretch: { x: 1.01, y: 0.99 } },
         ],
       },
       /**
-       * Quick street-brawler front kick (formerly Light Attack, now dedicated Kick):
-       * Frame 0: Knee chamber windup
-       * Frame 1: Full snap boot kick extension (active hitbox)
-       * Frame 2: Recoil follow-through with coat whip
-       * Frame 3: Fighting stance recovery
+       * High-impact Noir Snap Kick combo (HD sheet frames 13 -> 10 -> 11 -> 12 -> 13)
        */
       attack_light: {
         id: 'attack_light',
-        assetId: RICHARD_ASSET_IDS.kickSheet,
+        assetId: RICHARD_ASSET_IDS.walkSheet,
         loop: false,
         nextClipId: 'idle',
         frames: [
-          { frameIndex: 0, duration: 0.075, squashStretch: { x: 1, y: 1 } },
+          { frameIndex: 13, duration: 0.035, squashStretch: { x: 0.98, y: 1.02 } },
+          { frameIndex: 10, duration: 0.045, squashStretch: { x: 0.97, y: 1.03 } },
           {
-            frameIndex: 1,
-            duration: 0.1,
-            squashStretch: { x: 1, y: 1 },
+            frameIndex: 11,
+            duration: 0.075,
+            squashStretch: { x: 1.05, y: 0.97 },
             events: ['attack_whoosh'],
           },
-          { frameIndex: 2, duration: 0.075, squashStretch: { x: 1, y: 1 } },
-          { frameIndex: 3, duration: 0.065, squashStretch: { x: 1, y: 1 } },
+          { frameIndex: 12, duration: 0.085, squashStretch: { x: 1.06, y: 0.96 } },
+          { frameIndex: 13, duration: 0.075, squashStretch: { x: 1, y: 1 } },
         ],
       },
       /**
-       * Heavy punch knockout strike (5-frame punch sheet)
+       * Heavy Punch & Counter Strike Knockout (HD sheet frames 13 -> 7 -> 8 -> 9 -> 16 -> 13)
        */
       attack_heavy: {
         id: 'attack_heavy',
-        assetId: RICHARD_ASSET_IDS.punchSheet,
+        assetId: RICHARD_ASSET_IDS.walkSheet,
         loop: false,
         nextClipId: 'idle',
         frames: [
-          { frameIndex: 0, duration: 0.075, squashStretch: { x: 1, y: 1 } },
-          { frameIndex: 1, duration: 0.065, squashStretch: { x: 1, y: 1 } },
+          { frameIndex: 13, duration: 0.045, squashStretch: { x: 0.98, y: 1.02 } },
+          { frameIndex: 7, duration: 0.065, squashStretch: { x: 0.96, y: 1.04 } },
           {
-            frameIndex: 2,
-            duration: 0.12,
-            squashStretch: { x: 1, y: 1 },
+            frameIndex: 8,
+            duration: 0.055,
+            squashStretch: { x: 1.05, y: 0.97 },
             events: ['attack_heavy_whoosh'],
           },
-          { frameIndex: 3, duration: 0.11, squashStretch: { x: 1, y: 1 } },
-          { frameIndex: 4, duration: 0.11, squashStretch: { x: 1, y: 1 } },
+          { frameIndex: 9, duration: 0.085, squashStretch: { x: 1.07, y: 0.95 } },
+          { frameIndex: 16, duration: 0.11, squashStretch: { x: 1.08, y: 0.95 } },
+          { frameIndex: 13, duration: 0.12, squashStretch: { x: 1, y: 1 } },
         ],
       },
       /**
@@ -243,8 +234,20 @@ export function createRichardAnimationSet(): AnimationSet {
         loop: false,
         nextClipId: 'idle',
         frames: [
-          { frameIndex: 5, duration: 0.14, squashStretch: { x: 1, y: 1 } },
-          { frameIndex: 2, duration: 0.12, squashStretch: { x: 1, y: 1 } },
+          { frameIndex: 18, duration: 0.14, squashStretch: { x: 0.94, y: 1.06 } },
+          { frameIndex: 15, duration: 0.11, squashStretch: { x: 1.04, y: 0.96 } },
+          { frameIndex: 13, duration: 0.06, squashStretch: { x: 1, y: 1 } },
+        ],
+      },
+      hurt_heavy: {
+        id: 'hurt_heavy',
+        assetId: RICHARD_ASSET_IDS.walkSheet,
+        loop: false,
+        nextClipId: 'idle',
+        frames: [
+          { frameIndex: 18, duration: 0.13, squashStretch: { x: 0.92, y: 1.08 } },
+          { frameIndex: 19, duration: 0.14, squashStretch: { x: 1.06, y: 0.95 } },
+          { frameIndex: 15, duration: 0.11, squashStretch: { x: 1.02, y: 0.98 } },
         ],
       },
       knockdown: {
@@ -252,7 +255,23 @@ export function createRichardAnimationSet(): AnimationSet {
         assetId: RICHARD_ASSET_IDS.walkSheet,
         loop: false,
         frames: [
-          { frameIndex: 5, duration: 0.35, squashStretch: { x: 1, y: 1 } },
+          { frameIndex: 19, duration: 0.11, squashStretch: { x: 1, y: 1 } },
+          { frameIndex: 20, duration: 0.15, squashStretch: { x: 1, y: 1 } },
+          { frameIndex: 21, duration: 0.18, squashStretch: { x: 1.05, y: 0.95 } },
+          { frameIndex: 22, duration: 0.34, squashStretch: { x: 1, y: 1 } },
+        ],
+      },
+      death: {
+        id: 'death',
+        assetId: RICHARD_ASSET_IDS.walkSheet,
+        loop: false,
+        frames: [
+          { frameIndex: 18, duration: 0.1, squashStretch: { x: 1, y: 1 } },
+          { frameIndex: 19, duration: 0.12, squashStretch: { x: 1, y: 1 } },
+          { frameIndex: 20, duration: 0.14, squashStretch: { x: 1, y: 1 } },
+          { frameIndex: 21, duration: 0.16, squashStretch: { x: 1.04, y: 0.96 } },
+          { frameIndex: 22, duration: 0.18, squashStretch: { x: 1, y: 1 } },
+          { frameIndex: 23, duration: 2.2, squashStretch: { x: 1, y: 1 } },
         ],
       },
     },
@@ -272,46 +291,12 @@ export function registerRichardCharacter(
       category: 'character',
       pivotX: 0.5,
       pivotY: 1.0,
-      renderScale: 1,
+      renderScale: RICHARD_WALK_CONFIG.renderScale,
       spriteSheet: {
         frameCount: RICHARD_WALK_CONFIG.frameCount,
-        stripAxis: 'auto',
-        frameDetection: 'equal',
-        horizontalAnchor: 'slice_center',
-        removeExteriorWhiteBackground: true,
-        normalizeGroundAnchor: true,
-      },
-    },
-    {
-      id: RICHARD_ASSET_IDS.punchSheet,
-      src: RICHARD_PUNCH_CONFIG.src,
-      category: 'character',
-      pivotX: 0.5,
-      pivotY: 1.0,
-      renderScale: RICHARD_PUNCH_CONFIG.renderScale,
-      spriteSheet: {
-        frameCount: RICHARD_PUNCH_CONFIG.frameCount,
-        stripAxis: 'horizontal',
-        frameDetection: 'content_gaps',
-        horizontalAnchor: 'feet_center',
-        removeExteriorWhiteBackground: true,
-        normalizeGroundAnchor: true,
-      },
-    },
-    {
-      id: RICHARD_ASSET_IDS.kickSheet,
-      src: RICHARD_KICK_CONFIG.src,
-      category: 'character',
-      pivotX: 0.5,
-      pivotY: 1.0,
-      renderScale: RICHARD_KICK_CONFIG.renderScale,
-      spriteSheet: {
-        frameCount: RICHARD_KICK_CONFIG.frameCount,
-        stripAxis: 'horizontal',
-        frameDetection: 'content_gaps',
-        horizontalAnchor: 'feet_center',
-        removeExteriorWhiteBackground: true,
-        normalizeGroundAnchor: true,
+        frameDetection: 'grid',
+        gridCols: RICHARD_WALK_CONFIG.gridCols,
+        gridRows: RICHARD_WALK_CONFIG.gridRows,
       },
     },
     {
@@ -327,6 +312,7 @@ export function registerRichardCharacter(
         frameDetection: 'content_gaps',
         horizontalAnchor: 'bounds_center',
         removeExteriorWhiteBackground: true,
+        preserveInteriorHighlights: true,
         normalizeGroundAnchor: true,
       },
     },
@@ -343,6 +329,7 @@ export function registerRichardCharacter(
         frameDetection: 'content_gaps',
         horizontalAnchor: 'feet_center',
         removeExteriorWhiteBackground: true,
+        preserveInteriorHighlights: true,
         normalizeGroundAnchor: true,
       },
     },
@@ -359,7 +346,6 @@ export function registerRichardCharacter(
         gridCols: RICHARD_LEAN_SMOKE_CONFIG.gridCols,
         gridRows: RICHARD_LEAN_SMOKE_CONFIG.gridRows,
         horizontalAnchor: 'feet_center',
-        removeExteriorBorderColor: true,
         normalizeGroundAnchor: true,
       },
     },

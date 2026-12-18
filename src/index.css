@@ -1,9 +1,19 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Fraunces", Georgia, serif;
+  --font-display: "Oswald", system-ui, sans-serif;
   --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  /* 40 virtual pixels on a 1280x720 stage (3.125% X, 5.5556% Y), dynamically padded for device cutouts & Android gesture bars */
+  --safe-virtual-x: 3.125%;
+  --safe-virtual-y: 5.5556%;
+  --safe-inset-top: max(var(--safe-virtual-y), env(safe-area-inset-top, 0px));
+  --safe-inset-right: max(var(--safe-virtual-x), env(safe-area-inset-right, 0px));
+  --safe-inset-bottom: max(var(--safe-virtual-y), env(safe-area-inset-bottom, 0px));
+  --safe-inset-left: max(var(--safe-virtual-x), env(safe-area-inset-left, 0px));
 }
 
 @layer base {
@@ -15,8 +25,8 @@
     margin: 0;
     padding: 0;
     overflow: hidden;
-    background-color: #0d0c0f;
-    color: #f2ece4;
+    background-color: #05050a;
+    color: #eef2f8;
     font-family: var(--font-sans);
     overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
@@ -25,15 +35,39 @@
   }
 }
 
+.safe-zone-viewport {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+}
+
+.safe-zone-frame {
+  padding-top: var(--safe-inset-top);
+  padding-right: var(--safe-inset-right);
+  padding-bottom: var(--safe-inset-bottom);
+  padding-left: var(--safe-inset-left);
+}
+
+.safe-zone-footer {
+  padding-right: var(--safe-inset-right);
+  padding-bottom: var(--safe-inset-bottom);
+  padding-left: var(--safe-inset-left);
+}
+
+.safe-zone-arcade-prompt {
+  bottom: max(3.5rem, calc(var(--safe-inset-bottom) + 0.75rem));
+}
+
 @keyframes press-to-start-pulse {
   0%,
   100% {
-    opacity: 0.24;
-    transform: scale(0.988);
+    opacity: 0.34;
+    transform: scale(0.985);
   }
   50% {
     opacity: 1;
-    transform: scale(1.018);
+    transform: scale(1.022);
   }
 }
 
@@ -46,10 +80,138 @@
   }
 }
 
+@keyframes neo-splash-fade {
+  0% {
+    opacity: 0;
+    transform: scale(1.04);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes neo-splash-slam {
+  0% {
+    opacity: 0;
+    transform: translate3d(-44px, 0, 0) skewX(-8deg) scale(1.08);
+  }
+  70% {
+    opacity: 1;
+    transform: translate3d(5px, 0, 0) skewX(-3deg) scale(0.99);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) skewX(-3deg) scale(1);
+  }
+}
+
+@keyframes neo-portrait-slide {
+  0% {
+    opacity: 0;
+    transform: translate3d(52px, 0, 0) scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes neo-razor-flash {
+  0% {
+    opacity: 0;
+    transform: translate3d(-110%, 0, 0) rotate(-14deg);
+  }
+  22% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(125%, 0, 0) rotate(-14deg);
+  }
+}
+
+@keyframes neo-barber-stripes {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, -40px, 0);
+  }
+}
+
+@keyframes neo-countdown-bar {
+  0% {
+    transform: scaleX(1);
+  }
+  100% {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes neo-neon-hum {
+  0%,
+  100% {
+    opacity: 0.96;
+  }
+  47% {
+    opacity: 1;
+  }
+  49% {
+    opacity: 0.82;
+  }
+  51% {
+    opacity: 1;
+  }
+  84% {
+    opacity: 0.92;
+  }
+  86% {
+    opacity: 1;
+  }
+}
+
 .animate-press-start {
-  animation: press-to-start-pulse 3.2s ease-in-out infinite;
+  animation: press-to-start-pulse 3.0s ease-in-out infinite;
 }
 
 .animate-title-reveal {
-  animation: title-prompt-reveal 1.4s ease-out 0.65s both;
+  animation: title-prompt-reveal 1.4s ease-out 5.65s both;
+}
+
+.animate-neo-splash {
+  animation: neo-splash-fade 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-neo-slam {
+  animation: neo-splash-slam 0.44s cubic-bezier(0.16, 1, 0.3, 1) 0.08s both;
+}
+
+.animate-neo-portrait {
+  animation: neo-portrait-slide 0.56s cubic-bezier(0.16, 1, 0.3, 1) 0.04s both;
+}
+
+.animate-neo-razor {
+  animation: neo-razor-flash 0.72s cubic-bezier(0.16, 1, 0.3, 1) 0.12s both;
+}
+
+.animate-barber-stripes {
+  animation: neo-barber-stripes 1.35s linear infinite;
+}
+
+.animate-neo-hum {
+  animation: neo-neon-hum 4.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-press-start,
+  .animate-title-reveal,
+  .animate-neo-splash,
+  .animate-neo-slam,
+  .animate-neo-portrait,
+  .animate-neo-razor,
+  .animate-barber-stripes,
+  .animate-neo-hum {
+    animation: none !important;
+  }
 }

@@ -51,6 +51,7 @@ export class MenuSystem {
     this.settings = this.loadSettings();
     this.hud = {
       screen: GameScreenState.Title,
+      selectedCharacter: 'richard',
       stageId: 'confessions_alley',
       stageTitle: 'Confessions Alley',
       zoneLabel: 'Outside Confessions',
@@ -74,6 +75,10 @@ export class MenuSystem {
       activeEnemyCount: 0,
       elapsedSeconds: 0,
       showAdvanceCue: false,
+      nearbyArcadeCabinet: null,
+      showBarberSplash: false,
+      showLighterButton: false,
+      isSubwayDialogueActive: false,
     };
   }
 
@@ -156,7 +161,12 @@ export class MenuSystem {
       this.hud.isBreatherBeat !== nextHud.isBreatherBeat ||
       this.hud.breatherMessage !== nextHud.breatherMessage ||
       this.hud.perspectiveMode !== nextHud.perspectiveMode ||
-      this.hud.screen !== nextHud.screen;
+      this.hud.screen !== nextHud.screen ||
+      this.hud.selectedCharacter !== nextHud.selectedCharacter ||
+      this.hud.nearbyArcadeCabinet?.id !== nextHud.nearbyArcadeCabinet?.id ||
+      this.hud.showBarberSplash !== nextHud.showBarberSplash ||
+      this.hud.showLighterButton !== nextHud.showLighterButton ||
+      this.hud.isSubwayDialogueActive !== nextHud.isSubwayDialogueActive;
 
     this.hud = { ...nextHud };
     if (changed) {

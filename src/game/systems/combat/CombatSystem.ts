@@ -298,6 +298,8 @@ export class CombatSystem {
           defenderId: target.id,
           moveId: move.id,
           damage: guardedDamage,
+          isHeavy: false,
+          strikeDirX: attacker.facing,
           hitstopMs: Math.round(move.hitstopMs * 0.45),
           shakeTrauma: move.shakeTrauma * 0.32,
           impactPoint,
@@ -347,30 +349,37 @@ export class CombatSystem {
       const isJunkieTarget = target.ai?.archetypeId === 'the_junkie';
       const isGirlTarget = target.ai?.archetypeId === 'the_girl';
       const isDoormanTarget = target.ai?.archetypeId === 'the_doorman';
+      const isBarberTarget = target.ai?.archetypeId === 'the_barber';
 
       // Apply damage & reaction state
       target.combat.hp = Math.max(0, target.combat.hp - resolvedDamage);
       target.combat.activeMoveId = null;
+
+      const isEvelynPushKick = move.id.startsWith('evelyn_kick');
 
       if (isGreaserTarget && target.ai) {
         // STATE_HURT: brief 10-15 frame stagger (~0.17-0.21s) with anti-stunlock recovery snap
         const poiseActive = (target.ai.antiStunlockTimer ?? 0) > 0;
         target.combat.hitstunTimer = poiseActive
           ? 0.16
-          : Math.min(0.21, Math.max(0.17, move.hitstunSeconds * 0.72));
+          : Math.min(0.24, Math.max(0.17, move.hitstunSeconds * (isEvelynPushKick ? 0.88 : 0.72)));
         target.ai.defendType = null;
         target.ai.antiStunlockTimer = 0.55;
         if (poiseActive) {
           target.ai.defendCooldown = Math.min(target.ai.defendCooldown ?? 0, 0.05);
         }
-        target.velocity.x = attacker.facing * Math.min(185, move.knockbackX * 0.78);
-      } else if (isDoormanTarget && target.ai) {
-        // Heavyweight suited Doorman poise: absorbs light hits with tighter stagger, launches on heavy blows
+        target.velocity.x =
+          attacker.facing *
+          (isEvelynPushKick ? move.knockbackX * 0.92 : Math.min(185, move.knockbackX * 0.78));
+      } else if ((isDoormanTarget || isBarberTarget) && target.ai) {
+        // Heavyweight Doorman & Mini-Boss Barber poise: tight stagger on jabs, full launch on heavy blows
         const heavyImpact = move.isHeavy || move.knocksDown;
         target.combat.hitstunTimer = heavyImpact
           ? Math.max(0.28, move.hitstunSeconds)
-          : Math.min(0.22, move.hitstunSeconds * 0.85);
-        target.velocity.x = attacker.facing * (heavyImpact ? Math.max(210, move.knockbackX) : move.knockbackX * 0.72);
+          : Math.min(0.24, move.hitstunSeconds * 0.85);
+        target.velocity.x =
+          attacker.facing *
+          (heavyImpact || isEvelynPushKick ? Math.max(210, move.knockbackX * 0.85) : move.knockbackX * 0.72);
         if (move.knockbackY > 0) {
           target.velocity.y = move.knockbackY * 0.85;
           target.grounded = false;
@@ -387,7 +396,11 @@ export class CombatSystem {
         target.ai.comboQueue = [];
         target.ai.retreatDistanceRemaining = 80;
         target.combat.hitstunTimer = 0.3;
-        target.velocity.x = attacker.facing * Math.min(200, Math.max(125, move.knockbackX * 0.85));
+        target.velocity.x =
+          attacker.facing *
+          (isEvelynPushKick
+            ? move.knockbackX * 0.95
+            : Math.min(200, Math.max(125, move.knockbackX * 0.85)));
         if (move.knockbackY > 0) {
           target.velocity.y = move.knockbackY;
           target.grounded = false;
@@ -422,7 +435,9 @@ export class CombatSystem {
           target.combat.hitstunTimer = Math.max(0.24, move.hitstunSeconds);
         }
       } else {
-        target.combat.hitstunTimer = move.hitstunSeconds;
+        // Player (Richard) & generic targets: guarantee unmistakable hit-recoil animation on every hit
+        const minStun = target.kind === EntityKind.Player ? (move.isHeavy ? 0.36 : 0.28) : move.hitstunSeconds;
+        target.combat.hitstunTimer = Math.max(minStun, move.hitstunSeconds);
         target.velocity.x = attacker.facing * move.knockbackX;
         if (move.knockbackY > 0) {
           target.velocity.y = move.knockbackY;
@@ -434,13 +449,27 @@ export class CombatSystem {
         }
       }
 
-      target.render.hitFlashTimer = 0.11;
+      target.render.hitFlashTimer = 0.13;
+
+      // Immediately force-restart the hurt/knockdown animation on hit so consecutive hits visibly recoil
+      if (target.combat.hp > 0 || (target.kind === EntityKind.Player && Boolean(cheats?.invulnerability))) {
+        const set = this.animation.registry.getSet(target.render.animationSetId);
+        if (target.combat.isKnockedDown && set?.clips.knockdown) {
+          this.animation.play(target, 'knockdown', true);
+        } else if (move.isHeavy && set?.clips.hurt_heavy) {
+          this.animation.play(target, 'hurt_heavy', true);
+        } else if (set?.clips.hurt) {
+          this.animation.play(target, 'hurt', true);
+        }
+      }
 
       this.bus.emit('combat:hit', {
         attackerId: attacker.id,
         defenderId: target.id,
         moveId: move.id,
         damage: resolvedDamage,
+        isHeavy: move.isHeavy || Boolean(move.knocksDown) || resolvedDamage >= 16,
+        strikeDirX: attacker.facing,
         hitstopMs: move.hitstopMs,
         shakeTrauma: move.shakeTrauma,
         impactPoint,

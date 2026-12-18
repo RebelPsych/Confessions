@@ -1,4 +1,4 @@
-import { EntityKind, FacingDirection, Faction, Vec2, Vec3 } from './types';
+import { EntityKind, FacingDirection, Faction, Rect, Vec2, Vec3 } from './types';
 
 export interface EntityDimensions {
   width: number;
@@ -27,6 +27,22 @@ export interface EntityAnimationState {
   elapsed: number;
   finished: boolean;
   lastTriggeredFrame: number;
+  /** Outgoing pose snapshot used for crisp real-time 60fps in-between blending */
+  prevAssetId: string | null;
+  prevFrameIndex: number;
+  prevSourceRect: Rect | null;
+  prevOffsetX: number;
+  prevOffsetY: number;
+  /** Remaining duration of the current in-between blend window (seconds) */
+  transitionTimer: number;
+  /** Total duration of the current in-between blend window (seconds) */
+  transitionDuration: number;
+  /** True when the current transition is a fast combat strike smear */
+  transitionIsStrike: boolean;
+  /** Continuous 60fps phase accumulator for smooth stride bob & organic idle breathing */
+  locomotionPhase: number;
+  /** Smoothed kinetic body lean angle (radians) during walks, runs, and retreats */
+  leanAngle: number;
 }
 
 export interface EntityCombatState {
@@ -138,6 +154,12 @@ export interface EntityAIState {
   comboQueue?: string[];
   /** Remaining distance in pixels for post-stagger quick back-step retreat */
   retreatDistanceRemaining?: number;
+  /** Minimum 1.5s cooldown timer between Z-axis direction changes to prevent vertical jitter */
+  zDecisionCooldown?: number;
+  /** Currently committed Z-axis travel direction (-1, 0, or +1) */
+  committedDirZ?: number;
+  /** Floor-clamped smooth Z target coordinate */
+  smoothedTargetZ?: number;
 }
 
 export interface GameEntity {
@@ -213,6 +235,16 @@ export function createEntity(params: CreateEntityParams): GameEntity {
       elapsed: 0,
       finished: false,
       lastTriggeredFrame: -1,
+      prevAssetId: null,
+      prevFrameIndex: 0,
+      prevSourceRect: null,
+      prevOffsetX: 0,
+      prevOffsetY: 0,
+      transitionTimer: 0,
+      transitionDuration: 0,
+      transitionIsStrike: false,
+      locomotionPhase: Math.random() * Math.PI * 2,
+      leanAngle: 0,
     },
     combat: {
       hp: maxHp,

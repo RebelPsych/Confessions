@@ -14,6 +14,7 @@ import {
 
 export interface LevelUpdateCallbacks {
   spawnEnemies: (requests: EnemySpawnRequest[]) => void;
+  onWaveStarted?: (zone: EncounterZoneDefinition, waveIndex: number) => void;
   onAmbushTriggered?: (ambush: MidWaveAmbushDefinition) => void;
   onZoneCleared?: (zone: EncounterZoneDefinition, level: LevelDefinition) => void;
 }
@@ -115,13 +116,30 @@ export class LevelSystem {
     }
     if (level.id === 'confessions_alley') {
       this.currentZoneLabel =
-        spawnX >= 6400
-          ? 'The Velvet Lounge · Exterior'
-          : spawnX >= 4800
-            ? 'Lower Street · Neon Strip'
-            : spawnX >= 4096
-              ? 'Back Alley · Fenced Descent'
-              : 'Outside Confessions';
+        spawnX >= 7680
+          ? 'Subway Tunnel Stop · Stairs'
+          : spawnX >= 6400
+            ? "Joe's Barber Shop · Block"
+            : spawnX >= 4800
+              ? 'Lower Street · Neon Strip'
+              : spawnX >= 4096
+                ? 'Back Alley · Fenced Descent'
+                : 'Outside Confessions';
+    } else if (level.id === 'subway_metro_train') {
+      this.currentZoneLabel =
+        spawnX >= 4268
+          ? 'Subway Train · Car 1 (Front Cab)'
+          : spawnX >= 3234
+            ? 'Subway Train · Car 2 (Velvet Express)'
+            : spawnX >= 2200
+              ? 'Subway Train · Car 3 (Blackout Car)'
+              : spawnX >= 1166
+                ? 'Subway Train · Car 4 (Amber Car)'
+                : 'Subway Train · Car 5 (Rear)';
+    } else if (level.id === 'subway_exit_platform') {
+      this.currentZoneLabel = 'District 3 · Station Platform';
+    } else if (level.id === 'velvet_lounge_street') {
+      this.currentZoneLabel = 'District 3 · Velvet Access';
     }
   }
 
@@ -143,15 +161,49 @@ export class LevelSystem {
     this.currentZoneLabel =
       level.id === 'basketball_court_minigame'
         ? 'Street Court · Mini-Game'
-        : level.id === 'velvet_grand_entrance'
-          ? 'The Velvet Room · Grand Entrance'
-          : level.id === 'velvet_grand_showroom'
-            ? 'The Velvet Room · Grand Showroom'
-            : spawnX >= 6400
-              ? 'The Velvet Lounge · Exterior'
-              : spawnX >= 4096
-                ? 'Back Alley · Fenced Descent'
-                : 'Outside Confessions';
+        : level.id === 'subway_metro_train'
+          ? spawnX >= 4268
+            ? 'Subway Train · Car 1 (Front Cab)'
+            : 'Subway Train · Car 5 (Rear)'
+          : level.id === 'subway_exit_platform'
+            ? 'District 3 · Station Platform'
+            : level.id === 'velvet_lounge_street'
+              ? 'District 3 · Velvet Access'
+              : level.id === 'velvet_grand_entrance'
+                ? 'The Velvet Room · Grand Entrance'
+                : level.id === 'velvet_grand_showroom'
+                  ? 'The Velvet Room · Grand Showroom'
+                  : level.id === 'velvet_sapphire_lounge'
+                    ? 'The Velvet Room · Sapphire Lounge'
+                    : level.id === 'velvet_vip_corridor'
+                      ? 'The Velvet Room · VIP Corridor'
+                      : level.id === 'velvet_backstage'
+                        ? 'The Velvet Room · Backstage'
+                        : level.id === 'industrial_butcher_room'
+                          ? 'Industrial Zone · Cold Storage'
+                          : level.id === 'industrial_freezer_hall'
+                            ? 'Industrial Zone · Freezer Hall'
+                            : level.id === 'industrial_chem_lab'
+                              ? 'Industrial Zone · Chem Lab'
+                              : level.id === 'industrial_sector_4'
+                                ? 'Industrial Zone · Sector 4 Bay'
+                                : level.id === 'industrial_vat_catwalk'
+                                  ? 'Industrial Zone · Acid Vat Catwalk'
+                                  : level.id === 'parking_garage'
+                                    ? 'Parking Garage · Ramp Level'
+                                    : level.id === 'gridlock_sniper_street'
+                                      ? 'Gridlock · The Sniper Trap'
+                                      : level.id === 'gridlock_hunters_truck'
+                                        ? 'Gridlock · Bradley & Manning'
+                                        : level.id === 'sloan_tower_blockade'
+                                          ? 'Sloan Tower · Blockade'
+                                          : spawnX >= 7680
+                                            ? 'Subway Tunnel Stop · Stairs'
+                                    : spawnX >= 6400
+                                      ? "Joe's Barber Shop · Block"
+                                      : spawnX >= 4096
+                                        ? 'Back Alley · Fenced Descent'
+                                        : 'Outside Confessions';
 
     const worldHeight = level.worldHeight ?? GAME_CONFIG.LOGICAL_HEIGHT;
     camera.setWorldBounds(0, level.worldWidth, 0, worldHeight);
@@ -350,8 +402,9 @@ export class LevelSystem {
     const colliderHalfD = Math.max(8, entity.dimensions.depth * 0.32);
 
     const lockBounds = camera.getLockBounds();
-    const minX = (lockBounds ? lockBounds.minX : 0) + stageHalfW + 14;
-    const maxX = (lockBounds ? lockBounds.maxX : level.worldWidth) - stageHalfW - 14;
+    const edgeMargin = lockBounds ? 18 : 14;
+    const minX = (lockBounds ? lockBounds.minX : 0) + stageHalfW + edgeMargin;
+    const maxX = (lockBounds ? lockBounds.maxX : level.worldWidth) - stageHalfW - edgeMargin;
     const obstacles = level.obstacles ?? [];
 
     const clampWorldAndWalls = () => {
@@ -485,6 +538,7 @@ export class LevelSystem {
                 maxX: zone.cameraLockMaxX,
               });
               callbacks.spawnEnemies(zone.waves[0]);
+              callbacks.onWaveStarted?.(zone, 0);
             } else {
               completedZones.add(zone.id);
             }
@@ -510,6 +564,7 @@ export class LevelSystem {
         this.activeWaveIndex += 1;
         if (this.activeWaveIndex < this.activeZone.waves.length) {
           callbacks.spawnEnemies(this.activeZone.waves[this.activeWaveIndex]);
+          callbacks.onWaveStarted?.(this.activeZone, this.activeWaveIndex);
         } else {
           const finishedZone = this.activeZone;
           completedZones.add(finishedZone.id);

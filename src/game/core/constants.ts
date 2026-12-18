@@ -1,8 +1,9 @@
 export const GAME_CONFIG = {
-  /** Logical 16:9 rendering resolution */
+  /** Logical 16:9 rendering resolution & 40 virtual-pixel UI safe zone margin */
   LOGICAL_WIDTH: 1280,
   LOGICAL_HEIGHT: 720,
   ASPECT_RATIO: 16 / 9,
+  SAFE_ZONE_MARGIN_PX: 40,
 
   /** Fixed simulation timestep (60 Hz) with clamped delta time */
   FIXED_DT: 1 / 60,
@@ -24,25 +25,28 @@ export const GAME_CONFIG = {
 
   /** Camera tuning */
   CAMERA_FOLLOW_SMOOTHING: 7.5,
+  CAMERA_LOCK_SMOOTHING: 10.5,
   CAMERA_LOOKAHEAD_X: 95,
   CAMERA_DEADZONE_X: 48,
-  CAMERA_SHAKE_DECAY: 2.8,
+  CAMERA_SHAKE_DECAY: 3.6,
 
-  /** Palette tokens used by the rendering environment */
+  /** Unified Neo-Noir Dark & Neon palette tokens */
   PALETTE: {
-    backdropDeep: '#0d0c0f',
-    backdropMid: '#151318',
-    horizonTint: '#231d24',
-    floorBase: '#18151b',
-    floorLine: 'rgba(242, 236, 228, 0.08)',
-    floorBoundLine: 'rgba(201, 162, 91, 0.34)',
-    guideGrid: 'rgba(242, 236, 228, 0.055)',
-    crimson: '#c83a32',
-    crimsonSoft: 'rgba(200, 58, 50, 0.28)',
-    gold: '#c9a25b',
-    goldSoft: 'rgba(201, 162, 91, 0.24)',
-    parchment: '#f2ece4',
-    parchmentMuted: 'rgba(242, 236, 228, 0.45)',
-    shadow: 'rgba(5, 4, 7, 0.62)',
+    backdropDeep: '#05050a',
+    backdropMid: '#0b0c16',
+    horizonTint: '#161124',
+    floorBase: '#0d0c16',
+    floorLine: 'rgba(0, 229, 255, 0.09)',
+    floorBoundLine: 'rgba(255, 46, 168, 0.36)',
+    guideGrid: 'rgba(148, 163, 184, 0.06)',
+    crimson: '#ff1e56',
+    crimsonSoft: 'rgba(255, 30, 86, 0.32)',
+    magenta: '#ff2ea8',
+    cyan: '#00e5ff',
+    gold: '#f5b841',
+    goldSoft: 'rgba(245, 184, 65, 0.28)',
+    parchment: '#eef2f8',
+    parchmentMuted: 'rgba(203, 213, 225, 0.56)',
+    shadow: 'rgba(3, 3, 9, 0.72)',
   },
 } as const;

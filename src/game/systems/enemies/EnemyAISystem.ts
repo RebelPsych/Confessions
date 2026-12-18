@@ -1,4 +1,5 @@
 import {
+  BARBER_BALANCE_CONFIG,
   DOORMAN_BALANCE_CONFIG,
   GIRL_BALANCE_CONFIG,
   JUNKIE_BALANCE_CONFIG,
@@ -7,6 +8,7 @@ import { GameEntity } from '../../core/Entity';
 import { EntityKind, FacingDirection } from '../../core/types';
 import { CombatSystem } from '../combat/CombatSystem';
 import { EnemyRegistry } from './EnemyRegistry';
+import { EnemyArchetype } from './EnemyTypes';
 
 interface ObstacleSteerMemory {
   steerDirZ: number;
@@ -17,9 +19,32 @@ interface ObstacleSteerMemory {
   lastZ: number;
 }
 
+interface CrowdSpacingMemory {
+  /** Active timer during which this enemy deliberately backs off to give Richard breathing room */
+  backoffTimer: number;
+  /** Cooldown before another unprompted mid-fight back-off can trigger */
+  backoffCooldown: number;
+  /** Personal post-attack lockout so a single enemy paces its strikes strategically */
+  attackLockoutTimer: number;
+  /** Slow phase angle for tactical lateral flanking while holding the perimeter ring */
+  circlingPhase: number;
+  /** Accumulated seconds spent hovering close to Richard without backing off */
+  closePressureTimer: number;
+  /** Preferred lateral Z offset while holding the outer waiting ring */
+  ringZBias: number;
+  /** Preferred outer perimeter standoff distance */
+  ringDistX: number;
+  /** Previous frame behavior state used to detect attack-finish transitions */
+  prevBehaviorState: string;
+}
+
+const MIN_Z_DECISION_COOLDOWN = 1.5;
+
 /**
  * Modular Beat-'em-up Enemy AI System featuring:
  * - Z-lane alignment and flanking approach
+ * - Anti-crowding tactical spacing: waiting perimeter ring, periodic & post-attack back-off,
+ *   strategic turn-based attack rhythm, and soft inter-enemy personal space separation
  * - Bidirectional obstacle steering & stuck-recovery so enemies never hang on props or walls
  * - Visible windup telegraph state before attacks
  * - Fair token-based simultaneous attacker cap (prevents unfair pileups)
@@ -28,12 +53,231 @@ export class EnemyAISystem {
   readonly registry: EnemyRegistry;
   private combat: CombatSystem;
   private maxConcurrentAttackers: number;
+  private globalAttackCooldown = 0;
   private steerMemory = new WeakMap<GameEntity, ObstacleSteerMemory>();
+  private spacingMemory = new WeakMap<GameEntity, CrowdSpacingMemory>();
 
-  constructor(combat: CombatSystem, registry = new EnemyRegistry(), maxConcurrentAttackers = 2) {
+  constructor(combat: CombatSystem, registry = new EnemyRegistry(), maxConcurrentAttackers = 1) {
     this.combat = combat;
     this.registry = registry;
     this.maxConcurrentAttackers = maxConcurrentAttackers;
+  }
+
+  private getSpacingMemory(enemy: GameEntity): CrowdSpacingMemory {
+    let mem = this.spacingMemory.get(enemy);
+    if (!mem) {
+      mem = {
+        backoffTimer: 0,
+        backoffCooldown: 1.8 + Math.random() * 1.6,
+        attackLockoutTimer: 0.45 + Math.random() * 0.65,
+        circlingPhase: Math.random() * Math.PI * 2,
+        closePressureTimer: 0,
+        ringZBias: (Math.random() < 0.5 ? -1 : 1) * (28 + Math.random() * 34),
+        ringDistX: 220 + Math.random() * 75,
+        prevBehaviorState: enemy.ai?.behaviorState ?? 'idle',
+      };
+      this.spacingMemory.set(enemy, mem);
+    }
+    return mem;
+  }
+
+  /**
+   * Coordinates fair beat-'em-up crowd spacing around Richard so enemies don't mob or stack on him:
+   * 1. Post-attack breather: enemies frequently back off briefly after completing an attack.
+   * 2. Periodic back-off: enemies hovering close to Richard periodically step back to reset spacing.
+   * 3. Outer perimeter ring: enemies without an attack token while another enemy is engaging
+   *    hold a respectful standoff distance instead of crowding Richard's shoulders.
+   * 4. Soft personal-space separation between nearby enemies & directly inside Richard's body.
+   */
+  private applyAntiCrowdingSpacing(
+    enemy: GameEntity,
+    entities: GameEntity[],
+    player: GameEntity,
+    dt: number,
+    activeTokens: number,
+    isBlocked?: (x: number, z: number) => boolean,
+    getFloorBoundsAt?: (px: number) => { zMin: number; zMax: number }
+  ): void {
+    const ai = enemy.ai;
+    if (!ai) return;
+    const mem = this.getSpacingMemory(enemy);
+
+    const isCommittedAction =
+      ai.behaviorState === 'attack' ||
+      ai.behaviorState === 'windup' ||
+      ai.behaviorState === 'defend' ||
+      ai.behaviorState === 'scramble' ||
+      ai.behaviorState === 'hurt' ||
+      ai.behaviorState === 'stagger' ||
+      ai.behaviorState === 'knockdown' ||
+      ai.behaviorState === 'get_up' ||
+      ai.behaviorState === 'taunt' ||
+      ai.behaviorState === 'glance_back' ||
+      ai.behaviorState === 'patrol';
+
+    const dx = player.position.x - enemy.position.x;
+    const dz = player.position.z - enemy.position.z;
+    const absDx = Math.abs(dx);
+    const absDz = Math.abs(dz);
+    const awayDirX = dx >= 0 ? -1 : 1;
+
+    // Detect right when an enemy finishes an attack -> enforce tactical rhythm & back-off breather
+    if (
+      mem.prevBehaviorState === 'attack' &&
+      ai.behaviorState !== 'attack' &&
+      ai.behaviorState !== 'hurt' &&
+      ai.behaviorState !== 'knockdown'
+    ) {
+      const isBoss = ai.archetypeId === 'the_barber';
+      this.globalAttackCooldown = Math.max(
+        this.globalAttackCooldown,
+        isBoss ? 0.72 + Math.random() * 0.35 : 1.05 + Math.random() * 0.62
+      );
+      mem.attackLockoutTimer = (isBoss ? 1.15 : 1.85) + Math.random() * 0.95;
+
+      const postAttackBackoffChance = isBoss ? 0.68 : 0.85;
+      if (Math.random() < postAttackBackoffChance) {
+        mem.backoffTimer = (isBoss ? 1.05 : 1.32) + Math.random() * 0.72;
+        mem.backoffCooldown = 2.6 + Math.random() * 1.8;
+        mem.closePressureTimer = 0;
+        mem.ringZBias = (Math.random() < 0.5 ? -1 : 1) * (28 + Math.random() * 36);
+      }
+    }
+    mem.prevBehaviorState = ai.behaviorState;
+
+    if (mem.backoffCooldown > 0) {
+      mem.backoffCooldown = Math.max(0, mem.backoffCooldown - dt);
+    }
+    if (mem.attackLockoutTimer > 0) {
+      mem.attackLockoutTimer = Math.max(0, mem.attackLockoutTimer - dt);
+    }
+    mem.circlingPhase += dt * 0.92;
+
+    if (isCommittedAction) {
+      return;
+    }
+
+    // Count how many other living enemies are already crowding close to Richard
+    let nearbyAlliesCount = 0;
+    for (let j = 0; j < entities.length; j++) {
+      const other = entities[j];
+      if (other.kind !== EntityKind.Enemy || other.id === enemy.id || other.combat.isDead) continue;
+      if (Math.abs(player.position.x - other.position.x) < 185) {
+        nearbyAlliesCount += 1;
+      }
+    }
+
+    // Track continuous close-range hovering and periodically back off so Richard gets breathing room
+    if (absDx < 170 && absDz < 76) {
+      const crowdAccel = nearbyAlliesCount > 0 ? 1.6 : 1.05;
+      mem.closePressureTimer += dt * crowdAccel;
+    } else {
+      mem.closePressureTimer = Math.max(0, mem.closePressureTimer - dt * 1.3);
+    }
+
+    const pressureThreshold = nearbyAlliesCount > 0 ? 1.55 : 2.45;
+    if (
+      mem.backoffTimer <= 0 &&
+      mem.backoffCooldown <= 0 &&
+      mem.closePressureTimer >= pressureThreshold
+    ) {
+      mem.backoffTimer = 1.15 + Math.random() * 0.75;
+      mem.backoffCooldown = 2.8 + Math.random() * 2.1;
+      mem.closePressureTimer = 0;
+      mem.ringDistX = 220 + Math.random() * 75;
+      mem.ringZBias = (Math.random() < 0.5 ? -1 : 1) * (28 + Math.random() * 36);
+      ai.hasAttackToken = false;
+    }
+
+    // 1. Active deliberate back-off step: calmly pace back to outer standoff distance while facing Richard
+    if (mem.backoffTimer > 0) {
+      mem.backoffTimer = Math.max(0, mem.backoffTimer - dt);
+      enemy.facing = dx >= 0 ? FacingDirection.Right : FacingDirection.Left;
+      const targetStandX = player.position.x + awayDirX * mem.ringDistX;
+      const targetStandZ = this.clampTargetZ(
+        player.position.z + mem.ringZBias,
+        enemy.position.x,
+        getFloorBoundsAt
+      );
+      const standDx = targetStandX - enemy.position.x;
+      const standDz = targetStandZ - enemy.position.z;
+
+      if (absDx < mem.ringDistX - 18) {
+        enemy.velocity.x = awayDirX * enemy.moveSpeedX * 0.62;
+      } else if (Math.abs(standDx) > 32) {
+        enemy.velocity.x = Math.sign(standDx) * enemy.moveSpeedX * 0.28;
+      } else {
+        enemy.velocity.x = 0;
+      }
+      enemy.velocity.z = this.computeSmoothZVelocity(standDz, enemy.moveSpeedZ * 0.52, 14, 48);
+      this.applyObstacleAvoidance(enemy, dt, enemy.velocity.x, enemy.velocity.z, isBlocked);
+    } else if (
+      !ai.hasAttackToken &&
+      (activeTokens >= this.maxConcurrentAttackers ||
+        this.globalAttackCooldown > 0 ||
+        mem.attackLockoutTimer > 0 ||
+        nearbyAlliesCount >= 2)
+    ) {
+      // 2. Strategic perimeter circling: enemies waiting for an opening hold standoff range
+      //    and subtly flank laterally instead of rushing straight into Richard's shoulders.
+      const minWaitDist = 205;
+      const lateralFlankZ = mem.ringZBias + Math.sin(mem.circlingPhase) * 26;
+      const targetWaitZ = this.clampTargetZ(
+        player.position.z + lateralFlankZ,
+        enemy.position.x,
+        getFloorBoundsAt
+      );
+
+      if (absDx < minWaitDist) {
+        enemy.facing = dx >= 0 ? FacingDirection.Right : FacingDirection.Left;
+        const retreatFactor = absDx < 135 ? 0.65 : 0.42;
+        enemy.velocity.x = awayDirX * enemy.moveSpeedX * retreatFactor;
+        enemy.velocity.z = this.computeSmoothZVelocity(
+          targetWaitZ - enemy.position.z,
+          enemy.moveSpeedZ * 0.48,
+          14,
+          48
+        );
+        this.applyObstacleAvoidance(enemy, dt, enemy.velocity.x, enemy.velocity.z, isBlocked);
+      } else if (absDx < minWaitDist + 70) {
+        // Circle patiently on the outer ring, sizing Richard up for the next opening
+        enemy.facing = dx >= 0 ? FacingDirection.Right : FacingDirection.Left;
+        enemy.velocity.x *= 0.22;
+        enemy.velocity.z = this.computeSmoothZVelocity(
+          targetWaitZ - enemy.position.z,
+          enemy.moveSpeedZ * 0.34,
+          16,
+          48
+        );
+      }
+    }
+
+    // 3. Soft personal-space buffer directly around Richard so idling/walking foes don't stand inside his sprite
+    if (absDx < 74 && absDz < 30 && ai.behaviorState !== 'recover') {
+      const pushFactor = (74 - absDx) / 74;
+      enemy.velocity.x += awayDirX * enemy.moveSpeedX * (0.45 + 0.45 * pushFactor);
+    }
+
+    // 4. Soft inter-enemy separation so multiple enemies fan out instead of stacking on top of each other
+    let sepVx = 0;
+    let sepVz = 0;
+    for (let j = 0; j < entities.length; j++) {
+      const other = entities[j];
+      if (other.kind !== EntityKind.Enemy || other.id === enemy.id || other.combat.isDead) continue;
+      const ex = enemy.position.x - other.position.x;
+      const ez = enemy.position.z - other.position.z;
+      const absEx = Math.abs(ex);
+      const absEz = Math.abs(ez);
+      if (absEx < 96 && absEz < 38) {
+        const weight = (1 - absEx / 96) * (1 - absEz / 38);
+        const pushX = ex === 0 ? (enemy.id < other.id ? -1 : 1) : Math.sign(ex);
+        const pushZ = ez === 0 ? (enemy.id < other.id ? -1 : 1) : Math.sign(ez);
+        sepVx += pushX * enemy.moveSpeedX * 0.65 * weight;
+        sepVz += pushZ * enemy.moveSpeedZ * 0.55 * weight;
+      }
+    }
+    enemy.velocity.x += sepVx;
+    enemy.velocity.z += sepVz;
   }
 
   private getSteerMemory(enemy: GameEntity): ObstacleSteerMemory {
@@ -191,19 +435,134 @@ export class EnemyAISystem {
 
     if (mem.steerTimer > 0) {
       if (mem.steerDirZ !== 0) {
-        // Slide strongly along Z around the obstacle while gently probing X once clear
+        // Slide smoothly along Z around the obstacle while gently probing X once clear
         const stillBlockedX = isBlocked(enemy.position.x + dirX * 34, enemy.position.z);
-        enemy.velocity.z = mem.steerDirZ * enemy.moveSpeedZ * 1.08;
+        enemy.velocity.z = mem.steerDirZ * enemy.moveSpeedZ * 0.92;
         enemy.velocity.x = stillBlockedX
-          ? dirX * enemy.moveSpeedX * 0.2
+          ? dirX * enemy.moveSpeedX * 0.22
           : dirX * enemy.moveSpeedX * 0.78;
       } else if (mem.steerDirX !== 0) {
         const stillBlockedZ = isBlocked(enemy.position.x, enemy.position.z + dirZ * 24);
-        enemy.velocity.x = mem.steerDirX * enemy.moveSpeedX * 0.95;
+        enemy.velocity.x = mem.steerDirX * enemy.moveSpeedX * 0.92;
         enemy.velocity.z = stillBlockedZ
           ? dirZ * enemy.moveSpeedZ * 0.15
-          : dirZ * enemy.moveSpeedZ * 0.75;
+          : dirZ * enemy.moveSpeedZ * 0.72;
       }
+    }
+  }
+
+  /**
+   * Proportional Z-axis approach velocity with deadzone and smooth deceleration ramp,
+   * eliminating per-frame ±speed bang-bang jitter around the target lane.
+   */
+  private computeSmoothZVelocity(
+    deltaZ: number,
+    maxSpeedZ: number,
+    deadzone = 12,
+    rampSpan = 46
+  ): number {
+    const absDz = Math.abs(deltaZ);
+    if (absDz <= deadzone) return 0;
+    const t = Math.min(1, (absDz - deadzone) / Math.max(1, rampSpan));
+    return Math.sign(deltaZ) * maxSpeedZ * (0.28 + 0.72 * t);
+  }
+
+  /**
+   * Clamps a desired ground-plane Z target strictly inside the stage's playable floor bounds.
+   */
+  private clampTargetZ(
+    targetZ: number,
+    x: number,
+    getFloorBoundsAt?: (px: number) => { zMin: number; zMax: number }
+  ): number {
+    if (!getFloorBoundsAt) return targetZ;
+    const bounds = getFloorBoundsAt(x);
+    const pad = 8;
+    const minZ = bounds.zMin + pad;
+    const maxZ = Math.max(minZ, bounds.zMax - pad);
+    return Math.max(minZ, Math.min(maxZ, targetZ));
+  }
+
+  /**
+   * Finalizes every enemy's movement each tick:
+   * - Enforces a minimum 1.5-second decision cooldown between Z-axis direction changes
+   * - Smoothly interpolates velocity (no instant snapping or per-frame random vertical jitter)
+   * - Strictly clamps ground-plane vertical position inside playable floor boundaries
+   */
+  private finalizeSmoothMovement(
+    enemy: GameEntity,
+    prevVx: number,
+    prevVz: number,
+    dt: number,
+    getFloorBoundsAt?: (px: number) => { zMin: number; zMax: number }
+  ): void {
+    const ai = enemy.ai;
+    if (!ai) return;
+
+    if (ai.zDecisionCooldown === undefined) ai.zDecisionCooldown = 0;
+    if (ai.committedDirZ === undefined) ai.committedDirZ = 0;
+    ai.zDecisionCooldown = Math.max(0, ai.zDecisionCooldown - dt);
+
+    const bounds = getFloorBoundsAt ? getFloorBoundsAt(enemy.position.x) : null;
+    if (bounds) {
+      const clampedZ = Math.max(bounds.zMin + 2, Math.min(bounds.zMax - 2, enemy.position.z));
+      enemy.position.z = clampedZ;
+    }
+
+    let desiredVx = enemy.velocity.x;
+    let desiredVz = enemy.velocity.z;
+
+    // Prevent driving into top/bottom floor edges
+    if (bounds) {
+      if (enemy.position.z <= bounds.zMin + 8 && desiredVz < 0) {
+        desiredVz = 0;
+        if (ai.committedDirZ < 0) {
+          ai.committedDirZ = 0;
+          ai.zDecisionCooldown = 0;
+        }
+      } else if (enemy.position.z >= bounds.zMax - 8 && desiredVz > 0) {
+        desiredVz = 0;
+        if (ai.committedDirZ > 0) {
+          ai.committedDirZ = 0;
+          ai.zDecisionCooldown = 0;
+        }
+      }
+    }
+
+    // Enforce minimum 1.5s decision cooldown between Z-axis direction reversals
+    const desiredSignZ = Math.abs(desiredVz) > 12 ? Math.sign(desiredVz) : 0;
+    if (desiredSignZ !== 0) {
+      if (ai.committedDirZ === 0) {
+        ai.committedDirZ = desiredSignZ;
+        ai.zDecisionCooldown = MIN_Z_DECISION_COOLDOWN;
+      } else if (desiredSignZ !== ai.committedDirZ) {
+        if (ai.zDecisionCooldown > 0) {
+          // Cooldown active: hold vertical lane smoothly instead of jittering/reversing
+          desiredVz = 0;
+        } else {
+          ai.committedDirZ = desiredSignZ;
+          ai.zDecisionCooldown = MIN_Z_DECISION_COOLDOWN;
+        }
+      }
+    }
+
+    // Apply smooth velocity-based damping on locomotion states while keeping combat lunges crisp
+    const isCombatImpulse =
+      ai.behaviorState === 'attack' ||
+      ai.behaviorState === 'defend' ||
+      ai.behaviorState === 'scramble';
+
+    if (isCombatImpulse) {
+      enemy.velocity.x = desiredVx;
+      const zAlpha = 1 - Math.exp(-10 * dt);
+      enemy.velocity.z = prevVz + (desiredVz - prevVz) * zAlpha;
+    } else {
+      const xAlpha = 1 - Math.exp(-10.5 * dt);
+      const zAlpha = 1 - Math.exp(-6.5 * dt);
+      enemy.velocity.x = prevVx + (desiredVx - prevVx) * xAlpha;
+      enemy.velocity.z = prevVz + (desiredVz - prevVz) * zAlpha;
+      if (Math.abs(enemy.velocity.x) < 2 && Math.abs(desiredVx) < 1) enemy.velocity.x = 0;
+      if (Math.abs(enemy.velocity.z) < 2 && Math.abs(desiredVz) < 1) enemy.velocity.z = 0;
     }
   }
 
@@ -216,9 +575,14 @@ export class EnemyAISystem {
       x: number;
       z: number;
       state: 'inactive' | 'loose' | 'held' | 'shot' | 'thrown' | 'punctured';
-    }
+    },
+    getFloorBoundsAt?: (x: number) => { zMin: number; zMax: number }
   ): void {
     if (!player || player.combat.isDead) return;
+
+    if (this.globalAttackCooldown > 0) {
+      this.globalAttackCooldown = Math.max(0, this.globalAttackCooldown - dt);
+    }
 
     let activeTokens = 0;
     for (let i = 0; i < entities.length; i++) {
@@ -255,56 +619,142 @@ export class EnemyAISystem {
         continue;
       }
 
+      const prevVx = enemy.velocity.x;
+      const prevVz = enemy.velocity.z;
+
+      const spacingMem = this.getSpacingMemory(enemy);
+      const isTokenGated =
+        !enemy.ai.hasAttackToken &&
+        (this.globalAttackCooldown > 0 ||
+          spacingMem.attackLockoutTimer > 0 ||
+          spacingMem.backoffTimer > 0);
+      const tokenBudget = isTokenGated
+        ? Math.max(activeTokens, this.maxConcurrentAttackers)
+        : activeTokens;
+
       // Dedicated dynamic combat personality & defensive reaction AI for The Greaser
       if (enemy.ai.archetypeId === 'the_greaser') {
-        activeTokens = this.updateGreaserAI(
+        const nextTokens = this.updateGreaserAI(
           enemy,
           archetype,
           entities,
           player,
           dt,
           isBlocked,
-          activeTokens
+          tokenBudget
         );
+        if (nextTokens > tokenBudget) activeTokens += nextTokens - tokenBudget;
+        else if (!isTokenGated) activeTokens = nextTokens;
+        this.applyAntiCrowdingSpacing(
+          enemy,
+          entities,
+          player,
+          dt,
+          activeTokens,
+          isBlocked,
+          getFloorBoundsAt
+        );
+        this.finalizeSmoothMovement(enemy, prevVx, prevVz, dt, getFloorBoundsAt);
         continue;
       }
 
       // Dedicated erratic, desperate 10-state AI + Desperation Mode for The Junkie (ENEMY_JUNKIE_01)
       if (enemy.ai.archetypeId === 'the_junkie') {
-        activeTokens = this.updateJunkieAI(
+        const nextTokens = this.updateJunkieAI(
           enemy,
           archetype,
           player,
           dt,
           isBlocked,
-          activeTokens
+          tokenBudget
         );
+        if (nextTokens > tokenBudget) activeTokens += nextTokens - tokenBudget;
+        else if (!isTokenGated) activeTokens = nextTokens;
+        this.applyAntiCrowdingSpacing(
+          enemy,
+          entities,
+          player,
+          dt,
+          activeTokens,
+          isBlocked,
+          getFloorBoundsAt
+        );
+        this.finalizeSmoothMovement(enemy, prevVx, prevVz, dt, getFloorBoundsAt);
         continue;
       }
 
       // Dedicated Glass-Cannon Rushdown Punk Brawler AI for The Girl (GIRL_ENEMY)
       if (enemy.ai.archetypeId === 'the_girl') {
-        activeTokens = this.updateGirlAI(
+        const nextTokens = this.updateGirlAI(
           enemy,
           archetype,
           player,
           dt,
           isBlocked,
-          activeTokens
+          tokenBudget
         );
+        if (nextTokens > tokenBudget) activeTokens += nextTokens - tokenBudget;
+        else if (!isTokenGated) activeTokens = nextTokens;
+        this.applyAntiCrowdingSpacing(
+          enemy,
+          entities,
+          player,
+          dt,
+          activeTokens,
+          isBlocked,
+          getFloorBoundsAt
+        );
+        this.finalizeSmoothMovement(enemy, prevVx, prevVz, dt, getFloorBoundsAt);
         continue;
       }
 
       // Dedicated Heavyweight Suited Bouncer AI for Velvet Room Doormen
       if (enemy.ai.archetypeId === 'the_doorman') {
-        activeTokens = this.updateDoormanAI(
+        const nextTokens = this.updateDoormanAI(
           enemy,
           archetype,
           player,
           dt,
           isBlocked,
-          activeTokens
+          tokenBudget
         );
+        if (nextTokens > tokenBudget) activeTokens += nextTokens - tokenBudget;
+        else if (!isTokenGated) activeTokens = nextTokens;
+        this.applyAntiCrowdingSpacing(
+          enemy,
+          entities,
+          player,
+          dt,
+          activeTokens,
+          isBlocked,
+          getFloorBoundsAt
+        );
+        this.finalizeSmoothMovement(enemy, prevVx, prevVz, dt, getFloorBoundsAt);
+        continue;
+      }
+
+      // Dedicated Streets Mini-Boss AI for The Barber ("The Cutthroat Stylist")
+      if (enemy.ai.archetypeId === 'the_barber') {
+        const nextTokens = this.updateBarberAI(
+          enemy,
+          archetype,
+          player,
+          dt,
+          isBlocked,
+          tokenBudget
+        );
+        if (nextTokens > tokenBudget) activeTokens += nextTokens - tokenBudget;
+        else if (!isTokenGated) activeTokens = nextTokens;
+        this.applyAntiCrowdingSpacing(
+          enemy,
+          entities,
+          player,
+          dt,
+          activeTokens,
+          isBlocked,
+          getFloorBoundsAt
+        );
+        this.finalizeSmoothMovement(enemy, prevVx, prevVz, dt, getFloorBoundsAt);
         continue;
       }
 
@@ -328,17 +778,21 @@ export class EnemyAISystem {
           const desiredSide = dx >= 0 ? -1 : 1;
           const desiredDistX = huntingLooseBall ? 66 : archetype.engageRangeX * 0.85;
           let targetX = focusX + desiredSide * desiredDistX;
-          let targetZ = huntingLooseBall ? focusZ : focusZ + enemy.ai.targetZOffset;
+          let targetZ = this.clampTargetZ(
+            huntingLooseBall ? focusZ : focusZ + enemy.ai.targetZOffset,
+            targetX,
+            getFloorBoundsAt
+          );
 
           // If desired flank spot falls inside an obstacle or wall, aim directly at the open focus lane
           if (isBlocked && isBlocked(targetX, targetZ)) {
             const altTargetX = focusX - desiredSide * desiredDistX;
             if (!isBlocked(altTargetX, focusZ)) {
               targetX = altTargetX;
-              targetZ = focusZ;
+              targetZ = this.clampTargetZ(focusZ, altTargetX, getFloorBoundsAt);
             } else {
               targetX = focusX;
-              targetZ = focusZ;
+              targetZ = this.clampTargetZ(focusZ, focusX, getFloorBoundsAt);
             }
           }
 
@@ -348,8 +802,7 @@ export class EnemyAISystem {
 
           enemy.velocity.x =
             Math.abs(moveDx) > 14 ? Math.sign(moveDx) * enemy.moveSpeedX * speedBoost : 0;
-          enemy.velocity.z =
-            Math.abs(moveDz) > 10 ? Math.sign(moveDz) * enemy.moveSpeedZ * speedBoost : 0;
+          enemy.velocity.z = this.computeSmoothZVelocity(moveDz, enemy.moveSpeedZ * speedBoost);
 
           this.applyObstacleAvoidance(enemy, dt, moveDx, moveDz, isBlocked);
 
@@ -360,8 +813,8 @@ export class EnemyAISystem {
           if (inRange) {
             const canTakeToken =
               huntingLooseBall ||
-              huntingHeldBall ||
-              activeTokens < this.maxConcurrentAttackers;
+              (!isTokenGated &&
+                (huntingHeldBall || activeTokens < this.maxConcurrentAttackers));
             if (!enemy.ai.hasAttackToken && canTakeToken) {
               enemy.ai.hasAttackToken = true;
               activeTokens += 1;
@@ -375,8 +828,10 @@ export class EnemyAISystem {
               enemy.velocity.z = 0;
             } else {
               enemy.ai.behaviorState = 'reposition';
-              enemy.ai.stateTimer = 0.65;
-              enemy.ai.targetZOffset = (Math.random() - 0.5) * 70;
+              enemy.ai.stateTimer = 1.5;
+              if ((enemy.ai.zDecisionCooldown ?? 0) <= 0) {
+                enemy.ai.targetZOffset = (Math.random() - 0.5) * 64;
+              }
             }
           } else {
             enemy.ai.behaviorState = 'approach';
@@ -387,9 +842,14 @@ export class EnemyAISystem {
         case 'reposition': {
           enemy.ai.stateTimer -= dt;
           const repDx = -Math.sign(dx || 1);
-          const repDz = player.position.z + enemy.ai.targetZOffset - enemy.position.z;
+          const repTargetZ = this.clampTargetZ(
+            player.position.z + enemy.ai.targetZOffset,
+            enemy.position.x,
+            getFloorBoundsAt
+          );
+          const repDz = repTargetZ - enemy.position.z;
           enemy.velocity.x = repDx * enemy.moveSpeedX * 0.35;
-          enemy.velocity.z = Math.sign(repDz || 1) * enemy.moveSpeedZ * 0.6;
+          enemy.velocity.z = this.computeSmoothZVelocity(repDz, enemy.moveSpeedZ * 0.58);
           this.applyObstacleAvoidance(enemy, dt, repDx, repDz, isBlocked);
           if (enemy.ai.stateTimer <= 0) {
             enemy.ai.behaviorState = 'approach';
@@ -434,6 +894,17 @@ export class EnemyAISystem {
           break;
         }
       }
+
+      this.applyAntiCrowdingSpacing(
+        enemy,
+        entities,
+        player,
+        dt,
+        activeTokens,
+        isBlocked,
+        getFloorBoundsAt
+      );
+      this.finalizeSmoothMovement(enemy, prevVx, prevVz, dt, getFloorBoundsAt);
     }
   }
 
@@ -465,7 +936,7 @@ export class EnemyAISystem {
     if (ai.combatMood === undefined) ai.combatMood = 'MOOD_CONFIDENT';
     if (ai.tauntCooldown === undefined) ai.tauntCooldown = 3.2 + Math.random() * 1.8;
     if (ai.circleDirZ === undefined) ai.circleDirZ = Math.random() < 0.5 ? 1 : -1;
-    if (ai.circleTimer === undefined) ai.circleTimer = 1.4;
+    if (ai.circleTimer === undefined) ai.circleTimer = MIN_Z_DECISION_COOLDOWN;
     if (ai.defendDisabledTimer === undefined) ai.defendDisabledTimer = 0;
     if (ai.defendCooldown === undefined) ai.defendCooldown = 0;
     if (ai.recentHitTimer === undefined) ai.recentHitTimer = 0;
@@ -485,7 +956,7 @@ export class EnemyAISystem {
     ai.circleTimer -= dt;
     if (ai.circleTimer <= 0) {
       ai.circleDirZ = -(ai.circleDirZ || 1);
-      ai.circleTimer = 1.2 + Math.random() * 0.9;
+      ai.circleTimer = MIN_Z_DECISION_COOLDOWN + 0.4 + Math.random() * 0.9;
     }
 
     const dx = player.position.x - enemy.position.x;
@@ -641,7 +1112,7 @@ export class EnemyAISystem {
         ai.stateTimer -= dt;
         const backDirX = -Math.sign(dx || 1);
         enemy.velocity.x = backDirX * enemy.moveSpeedX * 0.6;
-        enemy.velocity.z = Math.abs(dz) > 22 ? Math.sign(dz) * enemy.moveSpeedZ * 0.36 : 0;
+        enemy.velocity.z = this.computeSmoothZVelocity(dz, enemy.moveSpeedZ * 0.36, 22, 48);
         this.applyObstacleAvoidance(enemy, dt, backDirX, dz, isBlocked);
         if (ai.stateTimer <= 0 || absDx >= 265) {
           ai.behaviorState = 'approach';
@@ -742,8 +1213,7 @@ export class EnemyAISystem {
 
         enemy.velocity.x =
           Math.abs(moveDx) > 14 ? Math.sign(moveDx) * enemy.moveSpeedX * speedMult : 0;
-        enemy.velocity.z =
-          Math.abs(moveDz) > 10 ? Math.sign(moveDz) * enemy.moveSpeedZ * speedMult : 0;
+        enemy.velocity.z = this.computeSmoothZVelocity(moveDz, enemy.moveSpeedZ * speedMult);
 
         this.applyObstacleAvoidance(enemy, dt, moveDx, moveDz, isBlocked);
 
@@ -756,10 +1226,7 @@ export class EnemyAISystem {
           absDx <= 112;
 
         if (inRange && outnumberedOpening) {
-          const canTakeToken =
-            mood === 'MOOD_AGGRESSIVE' ||
-            mood === 'MOOD_FRUSTRATED' ||
-            activeTokens < this.maxConcurrentAttackers;
+          const canTakeToken = activeTokens < this.maxConcurrentAttackers;
 
           if (!ai.hasAttackToken && canTakeToken) {
             ai.hasAttackToken = true;
@@ -1052,8 +1519,7 @@ export class EnemyAISystem {
 
         enemy.velocity.x =
           Math.abs(moveDx) > 14 ? Math.sign(moveDx) * enemy.moveSpeedX * gaitSpeed : 0;
-        enemy.velocity.z =
-          Math.abs(moveDz) > 10 ? Math.sign(moveDz) * enemy.moveSpeedZ * gaitSpeed : 0;
+        enemy.velocity.z = this.computeSmoothZVelocity(moveDz, enemy.moveSpeedZ * gaitSpeed);
 
         this.applyObstacleAvoidance(enemy, dt, moveDx, moveDz, isBlocked);
 
@@ -1065,7 +1531,7 @@ export class EnemyAISystem {
         const inMeleeRange = absDx <= archetype.engageRangeX && absDz <= archetype.engageRangeZ;
 
         if (inMeleeRange || (inLungeRange && Math.random() < (desperate ? 0.08 : 0.04))) {
-          const canTakeToken = desperate || activeTokens < this.maxConcurrentAttackers;
+          const canTakeToken = activeTokens < this.maxConcurrentAttackers;
           if (!ai.hasAttackToken && canTakeToken) {
             ai.hasAttackToken = true;
             activeTokens += 1;
@@ -1085,7 +1551,9 @@ export class EnemyAISystem {
             // Brief nervous twitch idle before repositioning
             ai.behaviorState = 'idle';
             ai.stateTimer = desperate ? 0.18 : 0.42;
-            ai.targetZOffset = (Math.random() - 0.5) * 64;
+            if ((ai.zDecisionCooldown ?? 0) <= 0) {
+              ai.targetZOffset = (Math.random() - 0.5) * 64;
+            }
           }
         }
         break;
@@ -1096,14 +1564,13 @@ export class EnemyAISystem {
         ai.stateTimer -= dt;
         const step = ai.scrambleStep ?? 0;
         const dirX = Math.sign(dx || enemy.facing);
-        const dirZ = Math.abs(dz) > 12 ? Math.sign(dz) : 0;
 
         if (step === 0 || step === 2) {
           // Rapid forward movement impulse (impulse 1 or impulse 2)
           ai.isSprinting = true;
           const burst = (step === 0 ? 1.32 : 1.44) * speedMult;
           enemy.velocity.x = dirX * enemy.moveSpeedX * burst;
-          enemy.velocity.z = dirZ * enemy.moveSpeedZ * 0.92;
+          enemy.velocity.z = this.computeSmoothZVelocity(dz, enemy.moveSpeedZ * 0.9, 14, 48);
           this.applyObstacleAvoidance(enemy, dt, dx, dz, isBlocked);
         } else {
           // Brief uneven stumble/pause between impulses or right before attacking
@@ -1127,7 +1594,11 @@ export class EnemyAISystem {
             ai.scrambleStep = 0;
             ai.isSprinting = false;
             enemy.facing = dx >= 0 ? FacingDirection.Right : FacingDirection.Left;
-            if (absDx <= cfg.lungeTriggerMaxX && absDz <= archetype.engageRangeZ + 8) {
+            if (
+              absDx <= cfg.lungeTriggerMaxX &&
+              absDz <= archetype.engageRangeZ + 8 &&
+              (ai.hasAttackToken || activeTokens < this.maxConcurrentAttackers)
+            ) {
               if (!ai.hasAttackToken) {
                 ai.hasAttackToken = true;
                 activeTokens += 1;
@@ -1154,7 +1625,7 @@ export class EnemyAISystem {
         ai.isSprinting = !stumbling;
         const retreatSpeed = stumbling ? 0.35 : 1.12 * speedMult;
         enemy.velocity.x = backDirX * enemy.moveSpeedX * retreatSpeed;
-        enemy.velocity.z = Math.abs(dz) > 20 ? Math.sign(dz) * enemy.moveSpeedZ * 0.45 : 0;
+        enemy.velocity.z = this.computeSmoothZVelocity(dz, enemy.moveSpeedZ * 0.42, 20, 48);
         this.applyObstacleAvoidance(enemy, dt, backDirX, dz, isBlocked);
 
         if (ai.stateTimer <= 0 || absDx >= 285) {
@@ -1196,7 +1667,7 @@ export class EnemyAISystem {
         ) {
           // Attack A forward body-throw displacement
           enemy.velocity.x = enemy.facing * cfg.lungeDisplacementSpeedX * (desperate ? 1.1 : 1.0);
-          enemy.velocity.z = Math.abs(dz) > 10 ? Math.sign(dz) * 55 : 0;
+          enemy.velocity.z = this.computeSmoothZVelocity(dz, 55, 14, 44);
           this.applyObstacleAvoidance(enemy, dt, enemy.velocity.x, enemy.velocity.z, isBlocked);
         } else {
           enemy.velocity.x = 0;
@@ -1335,6 +1806,7 @@ export class EnemyAISystem {
     // Always flip horizontal facing (scaleX) toward Richard when within 120px or during active combat states
     if (
       ai.hasAggro &&
+      absDx > 8 &&
       (absDx <= cfg.faceLockRange ||
         ai.behaviorState === 'windup' ||
         ai.behaviorState === 'attack' ||
@@ -1401,7 +1873,9 @@ export class EnemyAISystem {
             // If attack token cap is full, perform a brief lateral feint juke instead of idling passively
             ai.behaviorState = 'feint';
             ai.stateTimer = cfg.feintDurationSeconds;
-            ai.feintDirZ = Math.random() < 0.5 ? 1 : -1;
+            if ((ai.zDecisionCooldown ?? 0) <= 0) {
+              ai.feintDirZ = Math.random() < 0.5 ? 1 : -1;
+            }
             ai.isSprinting = false;
             break;
           }
@@ -1453,10 +1927,10 @@ export class EnemyAISystem {
         const moveDx = targetX - enemy.position.x;
         const moveDz = targetZ - enemy.position.z;
 
-        ai.isSprinting = true;
-        enemy.velocity.x = Math.abs(moveDx) > 8 ? Math.sign(moveDx) * cfg.sprintSpeedX : 0;
-        enemy.velocity.z = Math.abs(moveDz) > 8 ? Math.sign(moveDz) * cfg.moveSpeedZ * 1.15 : 0;
-        if (absDx > cfg.faceLockRange && Math.abs(enemy.velocity.x) > 5) {
+        ai.isSprinting = Math.abs(moveDx) > 14;
+        enemy.velocity.x = Math.abs(moveDx) > 14 ? Math.sign(moveDx) * cfg.sprintSpeedX : 0;
+        enemy.velocity.z = this.computeSmoothZVelocity(moveDz, cfg.moveSpeedZ * 1.1, 12, 44);
+        if (absDx > cfg.faceLockRange && Math.abs(enemy.velocity.x) > 10) {
           enemy.facing = enemy.velocity.x >= 0 ? FacingDirection.Right : FacingDirection.Left;
         }
 
@@ -1476,7 +1950,9 @@ export class EnemyAISystem {
           } else if (Math.random() < cfg.feintChance) {
             ai.behaviorState = 'feint';
             ai.stateTimer = cfg.feintDurationSeconds;
-            ai.feintDirZ = Math.random() < 0.5 ? 1 : -1;
+            if ((ai.zDecisionCooldown ?? 0) <= 0) {
+              ai.feintDirZ = Math.random() < 0.5 ? 1 : -1;
+            }
             ai.isSprinting = false;
           } else {
             ai.burstPhase = 'pause';
@@ -1695,7 +2171,7 @@ export class EnemyAISystem {
         const moveDx = targetX - enemy.position.x;
         const moveDz = targetZ - enemy.position.z;
         enemy.velocity.x = Math.abs(moveDx) > 14 ? Math.sign(moveDx) * cfg.moveSpeedX : 0;
-        enemy.velocity.z = Math.abs(moveDz) > 10 ? Math.sign(moveDz) * cfg.moveSpeedZ : 0;
+        enemy.velocity.z = this.computeSmoothZVelocity(moveDz, cfg.moveSpeedZ);
         this.applyObstacleAvoidance(enemy, dt, moveDx, moveDz, isBlocked);
 
         const inPunchRange = absDx <= cfg.engageRangeX && absDz <= cfg.engageRangeZ;
@@ -1721,8 +2197,10 @@ export class EnemyAISystem {
             enemy.facing = dx >= 0 ? FacingDirection.Right : FacingDirection.Left;
           } else {
             ai.behaviorState = 'reposition';
-            ai.stateTimer = 0.55;
-            ai.targetZOffset = (Math.random() - 0.5) * 84;
+            ai.stateTimer = MIN_Z_DECISION_COOLDOWN;
+            if ((ai.zDecisionCooldown ?? 0) <= 0) {
+              ai.targetZOffset = (Math.random() - 0.5) * 72;
+            }
           }
         }
         break;
@@ -1733,7 +2211,7 @@ export class EnemyAISystem {
         const repDx = -Math.sign(dx || 1);
         const repDz = player.position.z + ai.targetZOffset - enemy.position.z;
         enemy.velocity.x = repDx * cfg.moveSpeedX * 0.42;
-        enemy.velocity.z = Math.sign(repDz || 1) * cfg.moveSpeedZ * 0.65;
+        enemy.velocity.z = this.computeSmoothZVelocity(repDz, cfg.moveSpeedZ * 0.62);
         this.applyObstacleAvoidance(enemy, dt, repDx, repDz, isBlocked);
         if (ai.stateTimer <= 0) {
           ai.behaviorState = 'approach';
@@ -1762,7 +2240,7 @@ export class EnemyAISystem {
         ) {
           // Heavy forward shoulder-shove barge displacement
           enemy.velocity.x = enemy.facing * cfg.shoveBurstSpeedX;
-          enemy.velocity.z = Math.abs(dz) > 12 ? Math.sign(dz) * 45 : 0;
+          enemy.velocity.z = this.computeSmoothZVelocity(dz, 45, 14, 44);
           this.applyObstacleAvoidance(enemy, dt, enemy.velocity.x, enemy.velocity.z, isBlocked);
         } else {
           enemy.velocity.x = 0;
@@ -1784,6 +2262,149 @@ export class EnemyAISystem {
         ai.stateTimer -= dt;
         if (ai.stateTimer <= 0) {
           ai.behaviorState = 'approach';
+        }
+        break;
+      }
+    }
+
+    return activeTokens;
+  }
+
+  /**
+   * Tactical Mini-Boss AI for The Barber ("The Cutthroat Stylist"):
+   * Cycles smoothly between Scissor Slash, Cutthroat Straight-Razor Dash,
+   * Hot Towel & Talcum Blast, and High Side Kick with zero Y/Z jitter.
+   */
+  private updateBarberAI(
+    enemy: GameEntity,
+    archetype: EnemyArchetype,
+    player: GameEntity,
+    dt: number,
+    isBlocked: ((x: number, z: number) => boolean) | undefined,
+    activeTokens: number
+  ): number {
+    const ai = enemy.ai;
+    if (!ai) return activeTokens;
+    const cfg = BARBER_BALANCE_CONFIG.stats;
+
+    const dx = player.position.x - enemy.position.x;
+    const dz = player.position.z - enemy.position.z;
+    const absDx = Math.abs(dx);
+    const absDz = Math.abs(dz);
+    const enraged = enemy.combat.hp <= enemy.combat.maxHp * 0.5;
+
+    if (enemy.combat.isKnockedDown || enemy.combat.hitstunTimer > 0) {
+      ai.hasAttackToken = false;
+      ai.queuedMoveId = null;
+      ai.behaviorState = enemy.combat.isKnockedDown ? 'knockdown' : 'recover';
+      ai.stateTimer = enemy.combat.isKnockedDown ? 0.35 : 0.16;
+      return activeTokens;
+    }
+
+    if (ai.behaviorState !== 'attack') {
+      enemy.facing = dx >= 0 ? FacingDirection.Right : FacingDirection.Left;
+    }
+
+    switch (ai.behaviorState) {
+      case 'idle':
+      case 'approach': {
+        const desiredSide = dx >= 0 ? -1 : 1;
+        const desiredDistX = cfg.engageRangeX * 0.86;
+        const targetX = player.position.x + desiredSide * desiredDistX;
+        const targetZ = player.position.z + ai.targetZOffset * 0.45;
+        const moveDx = targetX - enemy.position.x;
+        const moveDz = targetZ - enemy.position.z;
+        const speedMult = enraged ? 1.15 : 1.0;
+
+        enemy.velocity.x =
+          Math.abs(moveDx) > 14 ? Math.sign(moveDx) * cfg.moveSpeedX * speedMult : 0;
+        enemy.velocity.z = this.computeSmoothZVelocity(moveDz, cfg.moveSpeedZ * speedMult);
+        this.applyObstacleAvoidance(enemy, dt, moveDx, moveDz, isBlocked);
+
+        const inMelee = absDx <= cfg.engageRangeX && absDz <= cfg.engageRangeZ;
+        const inDash =
+          absDx >= cfg.razorDashMinX &&
+          absDx <= cfg.razorDashMaxX &&
+          absDz <= cfg.engageRangeZ + 12;
+
+        if (
+          (ai.hasAttackToken || activeTokens < this.maxConcurrentAttackers) &&
+          (inMelee || (inDash && Math.random() < (enraged ? 0.045 : 0.025)))
+        ) {
+          if (!ai.hasAttackToken) {
+            ai.hasAttackToken = true;
+            activeTokens += 1;
+          }
+
+          let moveId = 'barber_scissor_slash';
+          if (inDash && !inMelee) {
+            moveId = 'barber_razor_dash';
+          } else {
+            const roll = Math.random();
+            if (roll < 0.34) moveId = 'barber_scissor_slash';
+            else if (roll < 0.58) moveId = 'barber_towel_blast';
+            else if (roll < 0.8) moveId = 'barber_high_kick';
+            else moveId = 'barber_razor_dash';
+          }
+
+          ai.queuedMoveId = moveId;
+          ai.behaviorState = 'windup';
+          ai.stateTimer =
+            (moveId === 'barber_razor_dash' ? cfg.dashWindupSeconds : cfg.windupSeconds) *
+            (enraged ? 0.85 : 1.0);
+          enemy.velocity.x = 0;
+          enemy.velocity.z = 0;
+          enemy.facing = dx >= 0 ? FacingDirection.Right : FacingDirection.Left;
+        }
+        break;
+      }
+
+      case 'windup': {
+        enemy.velocity.x = 0;
+        enemy.velocity.z = 0;
+        enemy.facing = dx >= 0 ? FacingDirection.Right : FacingDirection.Left;
+        ai.stateTimer -= dt;
+        if (ai.stateTimer <= 0) {
+          this.combat.tryStartMove(enemy, ai.queuedMoveId ?? 'barber_scissor_slash');
+          ai.behaviorState = 'attack';
+        }
+        break;
+      }
+
+      case 'attack': {
+        if (
+          enemy.combat.activeMoveId === 'barber_razor_dash' &&
+          enemy.combat.moveElapsed >= 0.12 &&
+          enemy.combat.moveElapsed <= 0.42
+        ) {
+          enemy.velocity.x = enemy.facing * cfg.razorDashSpeedX;
+          enemy.velocity.z = this.computeSmoothZVelocity(dz, 50, 14, 42);
+          this.applyObstacleAvoidance(enemy, dt, enemy.velocity.x, enemy.velocity.z, isBlocked);
+        } else {
+          enemy.velocity.x = 0;
+          enemy.velocity.z = 0;
+        }
+
+        if (!enemy.combat.activeMoveId) {
+          ai.hasAttackToken = false;
+          ai.behaviorState = 'recover';
+          ai.stateTimer = archetype.recoverySeconds * (enraged ? 0.82 : 1.0);
+        }
+        break;
+      }
+
+      case 'reposition':
+      case 'recover':
+      case 'knockdown':
+      case 'stagger': {
+        enemy.velocity.x = 0;
+        enemy.velocity.z = 0;
+        ai.stateTimer -= dt;
+        if (ai.stateTimer <= 0) {
+          ai.behaviorState = 'approach';
+          if ((ai.zDecisionCooldown ?? 0) <= 0) {
+            ai.targetZOffset = (Math.random() - 0.5) * 48;
+          }
         }
         break;
       }

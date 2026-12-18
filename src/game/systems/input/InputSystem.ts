@@ -7,6 +7,7 @@ const ALL_ACTIONS: InputAction[] = [
   InputAction.Kick,
   InputAction.HeavyAttack,
   InputAction.Jump,
+  InputAction.Dodge,
   InputAction.Heal,
   InputAction.Pause,
   InputAction.Confirm,
@@ -17,6 +18,7 @@ function createActionRecord(initial = false): Record<InputAction, boolean> {
     [InputAction.Kick]: initial,
     [InputAction.HeavyAttack]: initial,
     [InputAction.Jump]: initial,
+    [InputAction.Dodge]: initial,
     [InputAction.Heal]: initial,
     [InputAction.Pause]: initial,
     [InputAction.Confirm]: initial,
@@ -39,6 +41,7 @@ export class InputSystem {
     [InputAction.Kick]: 0,
     [InputAction.HeavyAttack]: 0,
     [InputAction.Jump]: 0,
+    [InputAction.Dodge]: 0,
     [InputAction.Heal]: 0,
     [InputAction.Pause]: 0,
     [InputAction.Confirm]: 0,
@@ -172,6 +175,7 @@ export class InputSystem {
     actions[InputAction.Kick] = Boolean(pad.buttons[2]?.pressed);
     actions[InputAction.HeavyAttack] = Boolean(pad.buttons[3]?.pressed);
     actions[InputAction.Jump] = Boolean(pad.buttons[0]?.pressed);
+    actions[InputAction.Dodge] = Boolean(pad.buttons[4]?.pressed || pad.buttons[5]?.pressed);
     actions[InputAction.Heal] = Boolean(pad.buttons[1]?.pressed);
     actions[InputAction.Pause] = Boolean(pad.buttons[9]?.pressed);
     actions[InputAction.Confirm] = Boolean(pad.buttons[0]?.pressed || pad.buttons[9]?.pressed);

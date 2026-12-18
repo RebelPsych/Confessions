@@ -57,11 +57,16 @@ export class AudioSystem {
       { id: 'ball_clank', channel: 'sfx', defaultVolume: 0.56 },
       { id: 'ball_puncture', channel: 'sfx', defaultVolume: 0.72 },
       { id: 'knife_draw', channel: 'sfx', defaultVolume: 0.55 },
+      { id: 'knife_glint_ting', channel: 'sfx', defaultVolume: 0.62 },
       { id: 'lighter_flick', channel: 'sfx', defaultVolume: 0.5 },
       { id: 'smoke_inhale', channel: 'sfx', defaultVolume: 0.36 },
       { id: 'smoke_exhale', channel: 'sfx', defaultVolume: 0.32 },
       { id: 'breather_hum', channel: 'music', defaultVolume: 0.26 },
       { id: 'neon_buzz', channel: 'sfx', defaultVolume: 0.22 },
+      { id: 'subway_brake', channel: 'sfx', defaultVolume: 0.58 },
+      { id: 'subway_chime', channel: 'sfx', defaultVolume: 0.65 },
+      { id: 'pistol_shot', channel: 'sfx', defaultVolume: 0.58 },
+      { id: 'subway_door_slide', channel: 'sfx', defaultVolume: 0.45 },
     ];
     for (const cue of defaults) {
       this.cueRegistry.set(cue.id, cue);
@@ -77,7 +82,8 @@ export class AudioSystem {
         if (
           eventName === 'lighter_flick' ||
           eventName === 'smoke_inhale' ||
-          eventName === 'smoke_exhale'
+          eventName === 'smoke_exhale' ||
+          eventName === 'pistol_shot'
         ) {
           this.playCue(eventName);
         }
@@ -499,6 +505,83 @@ export class AudioSystem {
         osc.stop(now + 0.15);
         break;
       }
+      case 'subway_brake': {
+        // Metallic decelerating rail squeal + subtle low rumble
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(1480, now);
+        osc.frequency.exponentialRampToValueAtTime(520, now + 1.15);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(volume * 0.22, now + 0.14);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 1.25);
+        osc.start(now);
+        osc.stop(now + 1.28);
+
+        const hiss = ctx.createOscillator();
+        const hissGain = ctx.createGain();
+        hiss.type = 'triangle';
+        hiss.frequency.setValueAtTime(220, now);
+        hiss.frequency.exponentialRampToValueAtTime(58, now + 1.1);
+        hiss.connect(hissGain);
+        hissGain.connect(this.sfxGain);
+        hissGain.gain.setValueAtTime(volume * 0.26, now);
+        hissGain.gain.exponentialRampToValueAtTime(0.001, now + 1.18);
+        hiss.start(now);
+        hiss.stop(now + 1.2);
+        break;
+      }
+      case 'subway_chime': {
+        // Iconic two-tone descending subway station arrival chime (E5 -> C5)
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(659.25, now);
+        osc.frequency.setValueAtTime(523.25, now + 0.22);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(volume * 0.52, now + 0.015);
+        gain.gain.exponentialRampToValueAtTime(volume * 0.16, now + 0.21);
+        gain.gain.linearRampToValueAtTime(volume * 0.5, now + 0.235);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
+        osc.start(now);
+        osc.stop(now + 0.75);
+        break;
+      }
+      case 'knife_glint_ting': {
+        // Razor-crisp, high-pitched metallic steel ting (fundamental + inharmonic shimmer overtones)
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(3680, now);
+        osc.frequency.exponentialRampToValueAtTime(3540, now + 0.2);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(volume * 0.52, now + 0.003);
+        gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.21);
+        osc.start(now);
+        osc.stop(now + 0.22);
+
+        // Sparkling upper steel overtone (~5520 Hz)
+        const overtone1 = ctx.createOscillator();
+        const overtone1Gain = ctx.createGain();
+        overtone1.type = 'triangle';
+        overtone1.frequency.setValueAtTime(5520, now);
+        overtone1.frequency.exponentialRampToValueAtTime(5390, now + 0.16);
+        overtone1.connect(overtone1Gain);
+        overtone1Gain.connect(this.sfxGain);
+        overtone1Gain.gain.setValueAtTime(0.0001, now);
+        overtone1Gain.gain.linearRampToValueAtTime(volume * 0.3, now + 0.002);
+        overtone1Gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.17);
+        overtone1.start(now);
+        overtone1.stop(now + 0.18);
+
+        // Brilliant crisp high-end metallic ping (~7410 Hz)
+        const overtone2 = ctx.createOscillator();
+        const overtone2Gain = ctx.createGain();
+        overtone2.type = 'sine';
+        overtone2.frequency.setValueAtTime(7410, now);
+        overtone2.connect(overtone2Gain);
+        overtone2Gain.connect(this.sfxGain);
+        overtone2Gain.gain.setValueAtTime(0.0001, now);
+        overtone2Gain.gain.linearRampToValueAtTime(volume * 0.18, now + 0.002);
+        overtone2Gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.11);
+        overtone2.start(now);
+        overtone2.stop(now + 0.12);
+        break;
+      }
       case 'lighter_flick': {
         // Metallic Zippo clink + crisp flint spark hiss
         osc.type = 'triangle';
@@ -529,6 +612,31 @@ export class AudioSystem {
         osc.start(now);
         osc.stop(now + 0.02);
         this.playFilteredNoise(now, 0.38, 780, 'lowpass', volume * 0.34);
+        break;
+      }
+      case 'pistol_shot': {
+        // Crisp tactical semi-auto crack + low chest punch + metallic slide snap
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(240, now);
+        osc.frequency.exponentialRampToValueAtTime(48, now + 0.09);
+        gain.gain.setValueAtTime(volume * 0.85, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+        osc.start(now);
+        osc.stop(now + 0.12);
+        this.playFilteredNoise(now, 0.09, 2600, 'bandpass', volume * 0.9);
+        this.playFilteredNoise(now + 0.04, 0.14, 1100, 'lowpass', volume * 0.45);
+        break;
+      }
+      case 'subway_door_slide': {
+        // Pneumatic metro door latch click + brief steel rail slide swoosh
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(620, now);
+        osc.frequency.exponentialRampToValueAtTime(210, now + 0.08);
+        gain.gain.setValueAtTime(volume * 0.32, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+        osc.start(now);
+        osc.stop(now + 0.1);
+        this.playFilteredNoise(now + 0.02, 0.24, 920, 'bandpass', volume * 0.36);
         break;
       }
       case 'breather_hum': {

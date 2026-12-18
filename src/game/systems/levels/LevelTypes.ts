@@ -97,6 +97,8 @@ export interface StagePortalDefinition {
   requireAllEncountersCleared?: boolean;
   /** When true, player must press Up while standing at the doorway to enter */
   requireMoveUp?: boolean;
+  /** When true, stepping into this exit cleanly completes the current stage while awaiting the next stage */
+  isNextStageExit?: boolean;
 }
 
 export interface PerspectiveZoneDefinition {
@@ -196,6 +198,11 @@ export interface LevelDefinition {
   backgroundPanels?: BackgroundPanelDefinition[];
   parallaxLayers: ParallaxLayerDefinition[];
   encounterZones: EncounterZoneDefinition[];
+  /** Optional 2.5D Z-depth visual perspective scaling from back wall (floorZMin) to foreground (floorZMax) */
+  depthPerspective?: {
+    minScale: number;
+    maxScale: number;
+  };
   /** Optional horizontal exit trigger X coordinate to clear the stage */
   stageExitX?: number;
 }

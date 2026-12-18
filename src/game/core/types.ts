@@ -64,6 +64,8 @@ export enum TouchControlsMode {
 
 export type PerspectiveMode = '2.5d' | '2d';
 
+export type PlayableCharacterId = 'richard' | 'evelyn';
+
 export interface GameCheats {
   invulnerability: boolean;
   infiniteAmmo: boolean;
@@ -83,6 +85,7 @@ export interface GameSettings {
 
 export interface HudSnapshot {
   screen: GameScreenState;
+  selectedCharacter: PlayableCharacterId;
   stageId: string;
   stageTitle: string;
   zoneLabel: string;
@@ -106,4 +109,8 @@ export interface HudSnapshot {
   activeEnemyCount: number;
   elapsedSeconds: number;
   showAdvanceCue: boolean;
+  nearbyArcadeCabinet: import('../systems/events/ArcadeRoomSystem').ArcadeCabinetDefinition | null;
+  showBarberSplash: boolean;
+  showLighterButton: boolean;
+  isSubwayDialogueActive: boolean;
 }

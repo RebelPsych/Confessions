@@ -117,14 +117,14 @@ export class GrandShowroomSystem {
       return;
     }
 
-    // 3 Midground round cocktail tables depth-sorted dynamically with Richard & enemies
+    // 2 Midground round cocktail tables depth-sorted cleanly in the central showroom floor
     this.tables = [
       {
         id: 'table_mid_left',
-        x: 365,
-        z: 564,
-        radiusX: 52,
-        radiusZ: 28,
+        x: 472,
+        z: 598,
+        radiusX: 50,
+        radiusZ: 26,
         overturned: false,
         tiltDirection: 1,
         tiltProgress: 0,
@@ -134,25 +134,11 @@ export class GrandShowroomSystem {
         spawnedLoot: false,
       },
       {
-        id: 'table_mid_center',
-        x: 615,
-        z: 590,
-        radiusX: 52,
-        radiusZ: 28,
-        overturned: false,
-        tiltDirection: 1,
-        tiltProgress: 0,
-        shakeTimer: 0,
-        hasLamp: false,
-        hasBottle: true,
-        spawnedLoot: false,
-      },
-      {
         id: 'table_mid_right',
-        x: 492,
-        z: 638,
-        radiusX: 52,
-        radiusZ: 28,
+        x: 808,
+        z: 604,
+        radiusX: 50,
+        radiusZ: 26,
         overturned: false,
         tiltDirection: -1,
         tiltProgress: 0,
@@ -169,7 +155,7 @@ export class GrandShowroomSystem {
         id: 'weapon_init_bottle',
         kind: 'bottle',
         state: 'ground',
-        position: { x: 295, y: 0, z: 612 },
+        position: { x: 635, y: 0, z: 576 },
         velocity: { x: 0, y: 0, z: 0 },
         spinAngle: 0.35,
         durability: 1,
@@ -180,50 +166,38 @@ export class GrandShowroomSystem {
         id: 'weapon_init_chair',
         kind: 'chair',
         state: 'ground',
-        position: { x: 742, y: 0, z: 618 },
+        position: { x: 725, y: 0, z: 642 },
         velocity: { x: 0, y: 0, z: 0 },
         spinAngle: 0,
-        durability: 2,
+        durability: 1,
         facing: -1,
         hitIds: new Set(),
       },
     ];
 
-    // Background curved leather booth, DJ booth & champagne station furniture slam targets
+    // Background red lounge booth & Velvet Lounge bar counter furniture slam targets
     this.furnitureZones = [
       {
         id: 'furn_leather_booth',
-        label: 'Curved Leather Booth',
+        label: 'Crimson Velvet Booth',
         callout: 'BOOTH SLAM! +12',
         kind: 'booth',
-        x: 335,
-        z: 515,
-        radiusX: 88,
-        radiusZ: 44,
-        cooldown: 0,
-        shakeTimer: 0,
-      },
-      {
-        id: 'furn_dj_booth',
-        label: 'DJ Booth',
-        callout: 'DJ CRASH! +14',
-        kind: 'dj_booth',
-        x: 785,
-        z: 508,
+        x: 432,
+        z: 498,
         radiusX: 72,
-        radiusZ: 44,
+        radiusZ: 38,
         cooldown: 0,
         shakeTimer: 0,
       },
       {
-        id: 'furn_champagne_station',
-        label: 'Champagne Service Station',
-        callout: 'CHAMPAGNE SMASH! +12',
+        id: 'furn_lounge_bar',
+        label: 'Velvet Lounge Bar',
+        callout: 'BAR CRASH! +14',
         kind: 'champagne_station',
-        x: 1055,
-        z: 618,
-        radiusX: 74,
-        radiusZ: 48,
+        x: 785,
+        z: 494,
+        radiusX: 118,
+        radiusZ: 38,
         cooldown: 0,
         shakeTimer: 0,
       },
@@ -274,109 +248,32 @@ export class GrandShowroomSystem {
 
     const held = this.getHeldWeapon();
     if (held) {
-      if (held.kind === 'bottle') {
-        // Hurl the champagne bottle in a fast high-impact arc across the showroom
-        held.state = 'thrown';
-        held.facing = player.facing;
-        held.hitIds.clear();
-        held.position = {
-          x: player.position.x + player.facing * 40,
-          y: player.position.y + 138,
-          z: player.position.z,
-        };
-        held.velocity = {
-          x: player.facing * 660,
-          y: 115,
-          z: 0,
-        };
-        this.bus.emit('audio:cue', { cueId: 'whoosh_heavy', volume: 0.6 });
-        particles.emitBurst(held.position, 6, {
-          color: '#ffe29e',
-          speedMin: 35,
-          speedMax: 115,
-          sizeMin: 2,
-          sizeMax: 4,
-          lifeMin: 0.14,
-          lifeMax: 0.28,
-          gravity: 110,
-        });
-        return true;
-      }
-
-      // Velvet Club Chair heavy wide melee smash (2 uses before splintering)
-      this.bus.emit('audio:cue', { cueId: 'whoosh_heavy', volume: 0.72 });
-      const hitCenterX = player.position.x + player.facing * 88;
-      let landed = false;
-
-      for (let i = 0; i < entities.length; i++) {
-        const enemy = entities[i];
-        if (enemy.kind !== EntityKind.Enemy || enemy.combat.isDead) continue;
-        const dx = Math.abs(enemy.position.x - hitCenterX);
-        const dz = Math.abs(enemy.position.z - player.position.z);
-        const dy = Math.abs(enemy.position.y - player.position.y);
-        if (dx <= 92 && dz <= 48 && dy <= 76) {
-          landed = true;
-          callbacks.onWeaponHitEnemy(
-            enemy,
-            28,
-            player.facing * 430,
-            true,
-            'CHAIR SMASH! +28',
-            '#f7c865'
-          );
-          particles.emitBurst(
-            { x: enemy.position.x, y: enemy.position.y + 115, z: enemy.position.z },
-            14,
-            {
-              color: '#c9884c',
-              speedMin: 75,
-              speedMax: 245,
-              sizeMin: 2.5,
-              sizeMax: 6,
-              lifeMin: 0.22,
-              lifeMax: 0.52,
-              gravity: 420,
-            }
-          );
-        }
-      }
-
-      // Chair swing can also directly smash upright midground tables
-      for (let t = 0; t < this.tables.length; t++) {
-        const table = this.tables[t];
-        if (
-          !table.overturned &&
-          Math.abs(table.x - hitCenterX) <= 78 &&
-          Math.abs(table.z - player.position.z) <= 44
-        ) {
-          this.overturnTable(table, player.facing, null, particles, callbacks);
-          landed = true;
-        }
-      }
-
-      if (landed) {
-        this.bus.emit('audio:cue', { cueId: 'hit_heavy', volume: 0.8 });
-        callbacks.onCameraTrauma(0.36);
-        held.durability -= 1;
-        if (held.durability <= 0) {
-          const idx = this.weapons.indexOf(held);
-          if (idx >= 0) this.weapons.splice(idx, 1);
-          particles.emitBurst(
-            { x: hitCenterX, y: player.position.y + 110, z: player.position.z },
-            16,
-            {
-              color: '#8f1b30',
-              speedMin: 80,
-              speedMax: 230,
-              sizeMin: 3,
-              sizeMax: 6.5,
-              lifeMin: 0.26,
-              lifeMax: 0.58,
-              gravity: 460,
-            }
-          );
-        }
-      }
+      // Throw either held champagne bottle OR velvet club chair cleanly across the showroom
+      const isChair = held.kind === 'chair';
+      held.state = 'thrown';
+      held.facing = player.facing;
+      held.hitIds.clear();
+      held.position = {
+        x: player.position.x + player.facing * (isChair ? 46 : 40),
+        y: player.position.y + (isChair ? 148 : 138),
+        z: player.position.z,
+      };
+      held.velocity = {
+        x: player.facing * (isChair ? 545 : 660),
+        y: isChair ? 175 : 115,
+        z: 0,
+      };
+      this.bus.emit('audio:cue', { cueId: 'whoosh_heavy', volume: isChair ? 0.74 : 0.6 });
+      particles.emitBurst(held.position, isChair ? 8 : 6, {
+        color: isChair ? '#c9884c' : '#ffe29e',
+        speedMin: 35,
+        speedMax: 125,
+        sizeMin: 2.2,
+        sizeMax: isChair ? 4.8 : 4,
+        lifeMin: 0.14,
+        lifeMax: 0.28,
+        gravity: 130,
+      });
       return true;
     }
 
@@ -639,8 +536,8 @@ export class GrandShowroomSystem {
           weapon.velocity = { x: 0, y: 80, z: 0 };
         } else {
           weapon.facing = player.facing;
-          weapon.position.x = player.position.x + player.facing * 26;
-          weapon.position.y = player.position.y + (weapon.kind === 'chair' ? 128 : 114);
+          weapon.position.x = player.position.x + player.facing * (weapon.kind === 'chair' ? 20 : 26);
+          weapon.position.y = player.position.y + (weapon.kind === 'chair' ? 168 : 114);
           weapon.position.z = player.position.z + 2;
         }
         continue;
@@ -666,11 +563,12 @@ export class GrandShowroomSystem {
         continue;
       }
 
-      // Thrown champagne bottle projectile
+      // Thrown champagne bottle or velvet club chair projectile
+      const isChair = weapon.kind === 'chair';
       weapon.position.x += weapon.velocity.x * dt;
       weapon.position.y += weapon.velocity.y * dt;
-      weapon.velocity.y -= 520 * dt;
-      weapon.spinAngle += weapon.facing * 16 * dt;
+      weapon.velocity.y -= (isChair ? 580 : 520) * dt;
+      weapon.spinAngle += weapon.facing * (isChair ? 9.5 : 16) * dt;
 
       let shattered = false;
 
@@ -683,32 +581,34 @@ export class GrandShowroomSystem {
         const dx = Math.abs(enemy.position.x - weapon.position.x);
         const dz = Math.abs(enemy.position.z - weapon.position.z);
         const dy = weapon.position.y - enemy.position.y;
-        if (dx <= 52 && dz <= 42 && dy >= 0 && dy <= enemy.dimensions.height + 16) {
+        const hitRadiusX = isChair ? 66 : 52;
+        const hitRadiusZ = isChair ? 48 : 42;
+        if (dx <= hitRadiusX && dz <= hitRadiusZ && dy >= -10 && dy <= enemy.dimensions.height + 26) {
           weapon.hitIds.add(enemy.id);
           shattered = true;
-          this.bus.emit('audio:cue', { cueId: 'hit_heavy', volume: 0.82 });
-          callbacks.onCameraTrauma(0.3);
+          this.bus.emit('audio:cue', { cueId: 'hit_heavy', volume: isChair ? 0.88 : 0.82 });
+          callbacks.onCameraTrauma(isChair ? 0.38 : 0.3);
           callbacks.onWeaponHitEnemy(
             enemy,
-            24,
-            weapon.facing * 320,
-            false,
-            'BOTTLE SMASH! +24',
-            '#ffe08a'
+            isChair ? 30 : 24,
+            weapon.facing * (isChair ? 420 : 320),
+            isChair,
+            isChair ? 'CHAIR THROW! +30' : 'BOTTLE SMASH! +24',
+            isChair ? '#f7c865' : '#ffe08a'
           );
           break;
         }
       }
 
-      // Check thrown bottle smashing upright tables too
+      // Check thrown bottle/chair smashing upright tables too
       if (!shattered) {
         for (let t = 0; t < this.tables.length; t++) {
           const table = this.tables[t];
           if (
             !table.overturned &&
-            Math.abs(table.x - weapon.position.x) <= table.radiusX &&
-            Math.abs(table.z - weapon.position.z) <= table.radiusZ + 12 &&
-            weapon.position.y <= 95
+            Math.abs(table.x - weapon.position.x) <= table.radiusX + (isChair ? 14 : 0) &&
+            Math.abs(table.z - weapon.position.z) <= table.radiusZ + 14 &&
+            weapon.position.y <= (isChair ? 120 : 95)
           ) {
             this.overturnTable(table, weapon.facing, null, particles, callbacks);
             shattered = true;
@@ -720,30 +620,30 @@ export class GrandShowroomSystem {
       const floorY = getGroundHeightAt(weapon.position.x, weapon.position.z);
       if (
         shattered ||
-        weapon.position.y <= floorY + 6 ||
+        weapon.position.y <= floorY + (isChair ? 18 : 6) ||
         weapon.position.x < 40 ||
         weapon.position.x > 1255
       ) {
-        this.bus.emit('audio:cue', { cueId: 'hit_light', volume: 0.65 });
-        particles.emitBurst(weapon.position, 16, {
-          color: '#e8f5ff',
+        this.bus.emit('audio:cue', { cueId: isChair ? 'hit_heavy' : 'hit_light', volume: 0.7 });
+        particles.emitBurst(weapon.position, isChair ? 18 : 16, {
+          color: isChair ? '#5a2d1b' : '#e8f5ff',
           speedMin: 70,
-          speedMax: 240,
-          sizeMin: 2,
-          sizeMax: 4.8,
-          lifeMin: 0.22,
-          lifeMax: 0.52,
+          speedMax: 245,
+          sizeMin: isChair ? 3 : 2,
+          sizeMax: isChair ? 6.8 : 4.8,
+          lifeMin: 0.24,
+          lifeMax: 0.56,
           gravity: 480,
         });
-        particles.emitBurst(weapon.position, 10, {
-          color: '#ffd97a',
+        particles.emitBurst(weapon.position, isChair ? 12 : 10, {
+          color: isChair ? '#782238' : '#ffd97a',
           speedMin: 45,
-          speedMax: 165,
-          sizeMin: 2.5,
-          sizeMax: 5.5,
+          speedMax: 175,
+          sizeMin: 2.6,
+          sizeMax: 6,
           lifeMin: 0.25,
           lifeMax: 0.56,
-          gravity: 260,
+          gravity: 300,
         });
         this.weapons.splice(i, 1);
       }
@@ -754,12 +654,12 @@ export class GrandShowroomSystem {
     const held = this.getHeldWeapon();
     let nearbyPickupPrompt: ShowroomRenderView['nearbyPickupPrompt'] = null;
     if (this.active && player && !player.combat.isDead && !held) {
-      const nearby = this.findNearestGroundWeapon(player, 74);
+      const nearby = this.findNearestGroundWeapon(player, 78);
       if (nearby) {
         nearbyPickupPrompt = {
-          text: nearby.kind === 'bottle' ? 'BOTTLE · PUNCH' : 'CHAIR · PUNCH',
+          text: nearby.kind === 'bottle' ? 'BOTTLE · THROW' : 'CHAIR · THROW',
           x: nearby.position.x,
-          y: nearby.position.y + 52,
+          y: nearby.position.y + (nearby.kind === 'chair' ? 96 : 52),
           z: nearby.position.z,
         };
       }

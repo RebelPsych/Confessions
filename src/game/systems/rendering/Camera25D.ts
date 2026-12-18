@@ -27,6 +27,9 @@ export class Camera25D {
   private lockBounds: CameraLockBounds | null = null;
 
   private trauma = 0;
+  private impactMaxOffset = 14;
+  private impactPunchX = 0;
+  private impactPunchY = 0;
   private shakeOffset: Vec2 = { x: 0, y: 0 };
   private shakeClock = 0;
 
@@ -83,11 +86,27 @@ export class Camera25D {
 
   addTrauma(amount: number): void {
     this.trauma = Math.min(1, this.trauma + amount);
+    this.impactMaxOffset = Math.max(this.impactMaxOffset, 12 + amount * 10);
+  }
+
+  /**
+   * Brief, visceral impact-scaled screen shake with a directional punch jolt
+   * scaled by strike force (light jabs -> heavy finishers -> KOs).
+   */
+  addImpactShake(intensity: number, strikeDirX = 0): void {
+    const clamped = Math.max(0.12, Math.min(1, intensity));
+    this.trauma = Math.min(1, Math.max(this.trauma, clamped * 0.88) + clamped * 0.22);
+    this.impactMaxOffset = Math.max(this.impactMaxOffset, 10 + clamped * 16);
+    if (strikeDirX !== 0) {
+      this.impactPunchX = Math.sign(strikeDirX) * (4 + clamped * 8);
+      this.impactPunchY = -(1.5 + clamped * 3.5);
+    }
   }
 
   /**
    * Automatic smooth horizontal & vertical tracking with directional look-ahead
    * and a soft deadzone so micro-adjustments do not shake the camera.
+   * Uses snappy lock-in smoothing while invisible combat boundaries are locked.
    */
   follow(targetWorldX: number, facing: FacingDirection, dt: number, targetCameraY = 0): void {
     const lookAhead = facing * GAME_CONFIG.CAMERA_LOOKAHEAD_X;
@@ -106,7 +125,10 @@ export class Camera25D {
       this.lockBounds?.lockY !== undefined ? this.lockBounds.lockY : targetCameraY;
     const clampedTargetY = this.clampCameraY(desiredTopY);
 
-    const factor = 1 - Math.exp(-GAME_CONFIG.CAMERA_FOLLOW_SMOOTHING * dt);
+    const smoothing = this.lockBounds
+      ? GAME_CONFIG.CAMERA_LOCK_SMOOTHING
+      : GAME_CONFIG.CAMERA_FOLLOW_SMOOTHING;
+    const factor = 1 - Math.exp(-smoothing * dt);
     this.x += (clampedTargetX - this.x) * factor;
     this.y += (clampedTargetY - this.y) * factor;
     this.updateShake(dt);
@@ -166,17 +188,29 @@ export class Camera25D {
   }
 
   private updateShake(dt: number): void {
+    const punchDecay = Math.exp(-26 * dt);
+    this.impactPunchX *= punchDecay;
+    this.impactPunchY *= punchDecay;
+    if (Math.abs(this.impactPunchX) < 0.05) this.impactPunchX = 0;
+    if (Math.abs(this.impactPunchY) < 0.05) this.impactPunchY = 0;
+
     if (this.trauma <= 0.001) {
       this.trauma = 0;
-      this.shakeOffset.x = 0;
-      this.shakeOffset.y = 0;
+      this.impactMaxOffset = 14;
+      this.shakeOffset.x = this.impactPunchX;
+      this.shakeOffset.y = this.impactPunchY;
       return;
     }
-    this.shakeClock += dt * 42;
+
+    this.shakeClock += dt * 58;
     const strength = this.trauma * this.trauma;
-    const maxOffset = 14;
-    this.shakeOffset.x = Math.sin(this.shakeClock * 1.3) * maxOffset * strength;
-    this.shakeOffset.y = Math.cos(this.shakeClock * 1.9) * maxOffset * 0.7 * strength;
+    this.shakeOffset.x =
+      Math.sin(this.shakeClock * 1.37) * this.impactMaxOffset * strength + this.impactPunchX;
+    this.shakeOffset.y =
+      Math.cos(this.shakeClock * 2.03) * this.impactMaxOffset * 0.68 * strength + this.impactPunchY;
     this.trauma = Math.max(0, this.trauma - GAME_CONFIG.CAMERA_SHAKE_DECAY * dt);
+    if (this.trauma === 0) {
+      this.impactMaxOffset = 14;
+    }
   }
 }

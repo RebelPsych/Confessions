@@ -92,6 +92,8 @@ export class KeyboardSource {
         return this.isAnyHeld(this.bindings.heavyAttack);
       case InputAction.Jump:
         return this.isAnyHeld(this.bindings.jump);
+      case InputAction.Dodge:
+        return this.isAnyHeld(this.bindings.dodge);
       case InputAction.Heal:
         return this.isAnyHeld(this.bindings.heal);
       case InputAction.Pause:

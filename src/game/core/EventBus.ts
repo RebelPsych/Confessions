@@ -13,6 +13,8 @@ export interface GameEventMap {
     defenderId: string;
     moveId: string;
     damage: number;
+    isHeavy?: boolean;
+    strikeDirX?: number;
     hitstopMs: number;
     shakeTrauma: number;
     impactPoint: Vec3;
